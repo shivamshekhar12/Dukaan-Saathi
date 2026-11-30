@@ -196,7 +196,11 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
           path: '/',
         });
 
-        if (!savedState || savedState !== state) {
+        if (
+          typeof savedState !== 'string' ||
+          savedState.length !== state.length ||
+          !crypto.timingSafeEqual(Buffer.from(savedState), Buffer.from(state))
+        ) {
           return res.status(400).json({
             error: 'invalid_oauth_state',
             message: 'Invalid or expired OAuth state',

@@ -3,10 +3,10 @@ import { Badge } from '../components/Badge.jsx';
 import { Button } from '../components/Button.jsx';
 
 const NAV_ITEMS = [
-  { id: 'commands', label: 'Command', shortLabel: 'Command' },
-  { id: 'dashboard', label: 'Dashboard', shortLabel: 'Summary' },
-  { id: 'customers', label: 'Customers', shortLabel: 'Khata' },
-  { id: 'settings', label: 'Settings', shortLabel: 'Settings' },
+  { id: 'commands', label: 'Speak' },
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'customers', label: 'Khata' },
+  { id: 'settings', label: 'Setting' },
 ];
 
 export function AppShell({
@@ -23,7 +23,7 @@ export function AppShell({
   const healthLabel =
     health?.state === 'ok' ? 'Online' : health?.state === 'error' ? 'Offline' : 'Checking';
 
-  function renderNavButtons(useShort = false) {
+  function renderNavButtons() {
     return NAV_ITEMS.map((item) => {
       const isActive = activeView === item.id;
       return (
@@ -34,7 +34,7 @@ export function AppShell({
           onClick={() => onSelectView(item.id)}
           aria-current={isActive ? 'page' : undefined}
         >
-          <span>{useShort ? item.shortLabel : item.label}</span>
+          <span>{item.label}</span>
         </button>
       );
     });
@@ -65,12 +65,12 @@ export function AppShell({
       </header>
 
       <nav className="ds-tablet-nav" aria-label="Primary Navigation">
-        <div className="ds-tablet-nav-list">{renderNavButtons(false)}</div>
+        <div className="ds-tablet-nav-list">{renderNavButtons()}</div>
       </nav>
 
       <div className="ds-workspace">
         <aside className="ds-sidebar" aria-label="Primary Navigation">
-          {renderNavButtons(false)}
+          {renderNavButtons()}
         </aside>
 
         <main id="main-content" className="ds-main" tabIndex={-1}>
@@ -79,7 +79,7 @@ export function AppShell({
       </div>
 
       <nav className="ds-bottom-nav" aria-label="Mobile Navigation">
-        {renderNavButtons(true)}
+        {renderNavButtons()}
       </nav>
     </div>
   );

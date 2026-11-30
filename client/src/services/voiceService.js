@@ -9,6 +9,82 @@ export function isBrowserVoiceSupported() {
   );
 }
 
+export function isLiveSpeechPreviewSupported() {
+  return Boolean(
+    typeof window !== 'undefined' &&
+      (window.SpeechRecognition || window.webkitSpeechRecognition)
+  );
+}
+
+/**
+ * Starts browser-native real-time speech recognition for instant word-by-word
+ * visual typing while the user holds the mic button.
+ * Returns { stop(): void, abort(): void } or null if unsupported.
+ */
+export function startLiveSpeechPreview({ lang = 'hi-IN', onUpdate } = {}) {
+  if (!isLiveSpeechPreviewSupported()) return null;
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const recognition = new SpeechRec();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.lang = lang;
+
+  let finalText = '';
+  let stopped = false;
+
+  recognition.onresult = (event) => {
+    if (stopped) return;
+    let interimText = '';
+    for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      const piece = event.results[i][0]?.transcript || '';
+      if (event.results[i].isFinal) {
+        finalText = `${finalText} ${piece}`.trim();
+      } else {
+        interimText = `${interimText} ${piece}`.trim();
+      }
+    }
+    if (onUpdate) {
+      onUpdate({
+        finalText,
+        interimText,
+        combined: `${finalText} ${interimText}`.trim(),
+      });
+    }
+  };
+
+  recognition.onerror = () => {
+    // Live preview is best-effort; server WAV transcription remains authoritative.
+  };
+
+  try {
+    recognition.start();
+  } catch {
+    return null;
+  }
+
+  return {
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      try {
+        recognition.stop();
+      } catch {
+        // Ignore stop race
+      }
+    },
+    abort() {
+      if (stopped) return;
+      stopped = true;
+      try {
+        recognition.abort();
+      } catch {
+        // Ignore abort race
+      }
+    },
+  };
+}
+
 export async function getVoiceStatus() {
   return authRequest('/api/voice/status');
 }
@@ -42,7 +118,7 @@ export async function transcribeAudioBlob(blob) {
  * Starts hold-to-talk microphone capture using Web Audio API.
  * Resolves to { stop(): Promise<Blob>, cancel(): Promise<void> }.
  */
-export async function startHoldToTalkRecording() {
+export async function startHoldToTalkRecording({ onLevel } = {}) {
   if (!isBrowserVoiceSupported()) {
     const err = new Error('Microphone recording is not supported in this browser.');
     err.code = 'unsupported_browser';
@@ -78,7 +154,17 @@ export async function startHoldToTalkRecording() {
 
   processor.onaudioprocess = (event) => {
     if (finished) return;
-    chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+    const channelData = event.inputBuffer.getChannelData(0);
+    chunks.push(new Float32Array(channelData));
+
+    if (onLevel) {
+      let sumSquares = 0;
+      for (let i = 0; i < channelData.length; i += 1) {
+        sumSquares += channelData[i] * channelData[i];
+      }
+      const rms = Math.sqrt(sumSquares / channelData.length);
+      onLevel(Math.min(1, rms * 6));
+    }
   };
 
   source.connect(processor);

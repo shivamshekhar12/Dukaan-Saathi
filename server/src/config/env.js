@@ -30,7 +30,7 @@ const EnvSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
 
   GEMINI_API_KEY: z.string().optional().default(''),
-  GEMINI_MODEL: z.string().min(1).default('gemini-4-hydrogen'),
+  GEMINI_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
   GEMINI_TTS_MODEL: z.string().min(1).default('gemini-3.8-flash-lite-tts'),
   TTS_MAX_TEXT_LENGTH: z.coerce.number().int().min(20).max(2000).default(500),
   TTS_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(25000),

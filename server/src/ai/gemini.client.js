@@ -2,6 +2,9 @@ import { GoogleGenAI } from '@google/genai';
 import { AppError } from '../middleware/errorHandler.js';
 import { GEMINI_COMMAND_JSON_SCHEMA, GeminiRawOutputSchema } from './command.schema.js';
 
+const DEFAULT_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_PARSE_TIMEOUT_MS = 12000;
+
 function buildSystemInstruction(activeCustomerNames) {
   const customerList =
     activeCustomerNames.length > 0 ? activeCustomerNames.join(', ') : '(none yet)';
@@ -63,6 +66,24 @@ export function validateGeminiRawOutput(rawText) {
   return validated.data;
 }
 
+async function callWithTimeout(promise, timeoutMs) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`Gemini request timed out after ${timeoutMs}ms`);
+          err.status = 504;
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Google Gemini client backed by @google/genai Interactions API.
  */
@@ -70,6 +91,7 @@ export function createGeminiClient(config) {
   const client = config.geminiApiKey
     ? new GoogleGenAI({ apiKey: config.geminiApiKey })
     : null;
+  const timeoutMs = config.geminiTimeoutMs || DEFAULT_PARSE_TIMEOUT_MS;
 
   return {
     isConfigured() {
@@ -86,29 +108,50 @@ export function createGeminiClient(config) {
         );
       }
 
-      let interaction;
-      try {
-        interaction = await client.interactions.create({
-          model: config.geminiModel,
-          input: `User utterance: ${normalizedText || text}`,
-          system_instruction: buildSystemInstruction(activeCustomerNames),
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: GEMINI_COMMAND_JSON_SCHEMA,
-          },
-        });
-      } catch (err) {
-        const status = err?.status === 503 || err?.status === 429 ? 503 : 502;
-        throw new AppError(
-          status,
-          'ai_provider_error',
-          err?.error?.message || err?.message || 'Gemini API call failed'
-        );
+      const modelsToTry = [config.geminiModel];
+      if (config.geminiModel !== DEFAULT_FALLBACK_MODEL) {
+        modelsToTry.push(DEFAULT_FALLBACK_MODEL);
       }
 
-      return validateGeminiRawOutput(interaction?.output_text);
+      let lastErr;
+      for (let i = 0; i < modelsToTry.length; i += 1) {
+        const model = modelsToTry[i];
+        try {
+          const interaction = await callWithTimeout(
+            client.interactions.create({
+              model,
+              input: `User utterance: ${normalizedText || text}`,
+              system_instruction: buildSystemInstruction(activeCustomerNames),
+              store: false,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: GEMINI_COMMAND_JSON_SCHEMA,
+              },
+            }),
+            timeoutMs
+          );
+          return validateGeminiRawOutput(interaction?.output_text);
+        } catch (err) {
+          lastErr = err;
+          const retryable = err?.status === 503 || err?.status === 429 || err?.status === 504;
+          if (!retryable || i === modelsToTry.length - 1) {
+            const status =
+              err?.status === 504
+                ? 504
+                : err?.status === 503 || err?.status === 429
+                  ? 503
+                  : 502;
+            throw new AppError(
+              status,
+              'ai_provider_error',
+              err?.error?.message || err?.message || 'Gemini API call failed'
+            );
+          }
+        }
+      }
+
+      throw lastErr;
     },
   };
 }

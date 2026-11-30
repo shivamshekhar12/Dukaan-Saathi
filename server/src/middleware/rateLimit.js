@@ -1,5 +1,6 @@
 /**
- * Creates a lightweight fixed-window in-memory rate limiter middleware.
+ * Creates a lightweight fixed-window in-memory rate limiter middleware
+ * with bounded map cleanup to prevent unbounded memory growth.
  */
 export function createRateLimiter({
   windowMs = 15 * 60 * 1000,
@@ -10,6 +11,14 @@ export function createRateLimiter({
 
   return function rateLimiter(req, res, next) {
     const now = Date.now();
+    if (hits.size > 1000) {
+      for (const [k, v] of hits) {
+        if (v.resetAt <= now) {
+          hits.delete(k);
+        }
+      }
+    }
+
     const key = keyGenerator(req);
     const entry = hits.get(key);
 

@@ -221,6 +221,7 @@ export function App() {
       ) : (
         <section className="ds-stack" aria-label="Voice and Typed Commands">
           <VoiceControls
+            language={speechStatus?.language || 'hi'}
             onParsed={handleParsed}
             onError={(err) => setCommandError(err?.message || 'Failed to parse transcript')}
           />

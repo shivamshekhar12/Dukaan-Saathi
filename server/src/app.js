@@ -32,7 +32,16 @@ export function createApp({
 } = {}) {
   const app = express();
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+          'media-src': ["'self'", 'blob:'],
+        },
+      },
+    })
+  );
 
   const allowedOrigins = new Set(config.corsOrigins || []);
   app.use(

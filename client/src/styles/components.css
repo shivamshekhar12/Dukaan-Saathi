@@ -634,6 +634,75 @@
   background: var(--ds-error);
   border-color: var(--ds-error);
   color: var(--ds-text-inverse);
+  box-shadow: 0 0 0 4px var(--ds-error-bg);
+}
+
+/* Live Real-Time Speech Preview Box & Audio Meter */
+.ds-live-transcript {
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-primary-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface);
+  min-height: 68px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+}
+
+.ds-live-transcript--active {
+  border-color: var(--ds-error);
+  box-shadow: 0 0 0 2px var(--ds-error-bg);
+}
+
+.ds-live-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  font-size: var(--ds-text-xs);
+  font-weight: 600;
+  color: var(--ds-text-muted);
+}
+
+.ds-live-text {
+  font-size: var(--ds-text-lg);
+  line-height: 1.45;
+  color: var(--ds-text);
+  word-break: break-word;
+}
+
+.ds-live-interim {
+  color: var(--ds-text-muted);
+}
+
+.ds-live-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--ds-primary);
+  animation: ds-cursor-blink 0.9s steps(2, start) infinite;
+}
+
+@keyframes ds-cursor-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+.ds-voice-meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+}
+
+.ds-voice-bar {
+  width: 4px;
+  border-radius: 2px;
+  background: var(--ds-error);
+  transition: height 80ms ease;
 }
 
 @media (min-width: 640px) {
