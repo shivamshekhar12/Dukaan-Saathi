@@ -6,6 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { getDemoCredentials } from '../../server/src/config/demoCredentials.js';
 import { startServer } from '../../server/src/server.js';
+import { createGeminiSttProvider } from '../../server/src/voice/providers/geminiStt.js';
+import { createVoiceProvider } from '../../server/src/voice/providers/index.js';
 import {
   createWhisperFlowProvider,
   WISPR_FLOW_REST_URL,
@@ -122,6 +124,65 @@ test('Module 07: Wispr Flow provider adapter formats official REST request and h
   );
 });
 
+test('Gemini HTTP STT provider sends audio/wav AudioContent and selector picks Gemini when only GEMINI_API_KEY is set', async () => {
+  const sdkCalls = [];
+  const mockClient = {
+    interactions: {
+      async create(payload) {
+        sdkCalls.push(payload);
+        return {
+          output_text: JSON.stringify({
+            transcript: 'Ramesh ko dedh sau rupaye ka udhaar diya',
+            language: 'hi',
+          }),
+        };
+      },
+    },
+  };
+
+  const provider = createGeminiSttProvider(
+    { geminiApiKey: 'test-gem-key', geminiSttModel: 'gemini-3.5-flash-lite' },
+    { client: mockClient }
+  );
+  assert.equal(provider.isConfigured(), true);
+  assert.equal(provider.name, 'Gemini Speech-to-Text');
+
+  const wav = createValidPcmWav({ durationSec: 0.5 });
+  const result = await provider.transcribe({
+    audioBuffer: wav,
+    languages: ['hi', 'en'],
+    dictionaryContext: ['Ramesh Sharma'],
+  });
+
+  assert.equal(sdkCalls.length, 1);
+  assert.equal(sdkCalls[0].model, 'gemini-3.5-flash-lite');
+  assert.equal(sdkCalls[0].input[1].type, 'audio');
+  assert.equal(sdkCalls[0].input[1].mime_type, 'audio/wav');
+  assert.equal(sdkCalls[0].input[1].data, wav.toString('base64'));
+  assert.match(sdkCalls[0].system_instruction, /Ramesh Sharma/);
+  assert.deepEqual(result, {
+    transcript: 'Ramesh ko dedh sau rupaye ka udhaar diya',
+    language: 'hi',
+  });
+
+  // Selector behavior
+  const autoGemini = createVoiceProvider({
+    sttProvider: 'auto',
+    geminiApiKey: 'test-gem-key',
+    geminiSttModel: 'gemini-3.5-flash-lite',
+    wisprFlowApiKey: '',
+  });
+  assert.equal(autoGemini.isConfigured(), true);
+  assert.equal(autoGemini.name, 'Gemini Speech-to-Text');
+
+  const autoNone = createVoiceProvider({
+    sttProvider: 'auto',
+    geminiApiKey: '',
+    wisprFlowApiKey: '',
+  });
+  assert.equal(autoNone.isConfigured(), false);
+});
+
 test('Module 07: validateWavBuffer rejects corrupt, too-short, and too-long audio', () => {
   assert.throws(() => validateWavBuffer(Buffer.from('not a wav file')));
   assert.throws(() => validateWavBuffer(createValidPcmWav({ durationSec: 0.02 })));
@@ -144,6 +205,7 @@ test('Module 07: missing API key returns clear not_configured state while typed 
       DATABASE_PATH: ':memory:',
       BCRYPT_ROUNDS: '10',
       WISPR_FLOW_API_KEY: '',
+      GEMINI_API_KEY: '',
     },
   });
 

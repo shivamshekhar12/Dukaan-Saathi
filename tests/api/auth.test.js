@@ -317,3 +317,66 @@ test('Module 02: Google OAuth flow works when configured', async () => {
     await new Promise((resolve) => ctx.server.close(resolve));
   }
 });
+
+test('Guest login creates an isolated empty store and session without requiring an email', async () => {
+  const port = await getFreePort();
+  const ctx = await startServer({
+    skipDotenv: true,
+    envOverrides: {
+      PORT: String(port),
+      NODE_ENV: 'production',
+      DATABASE_PATH: ':memory:',
+      BCRYPT_ROUNDS: '10',
+      AUTH_RATE_LIMIT_MAX: '20',
+    },
+  });
+
+  const baseUrl = `http://127.0.0.1:${ctx.port}`;
+
+  try {
+    const guest1 = await fetch(`${baseUrl}/api/auth/guest`, { method: 'POST' });
+    assert.equal(guest1.status, 200);
+    const guest1Cookies = parseSetCookies(guest1);
+    assert.match(guest1Cookies.get('dukaan_session').raw, /HttpOnly/i);
+    assert.ok(guest1Cookies.get('dukaan_csrf'));
+
+    const g1Json = await guest1.json();
+    assert.equal(g1Json.authenticated, true);
+    assert.equal(g1Json.store.name, 'Guest Kirana Store');
+    assert.equal(g1Json.store.role, 'owner');
+
+    const g1CookieHeader = cookieHeaderFromMap(guest1Cookies);
+    const g1Csrf = guest1Cookies.get('dukaan_csrf').value;
+
+    // Guest store starts empty and accepts customer creation
+    const initialCusts = await fetch(`${baseUrl}/api/customers`, {
+      headers: { Cookie: g1CookieHeader },
+    }).then((r) => r.json());
+    assert.equal(initialCusts.customers.length, 0);
+
+    const createdCust = await fetch(`${baseUrl}/api/customers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: g1CookieHeader,
+        'X-CSRF-Token': g1Csrf,
+      },
+      body: JSON.stringify({ name: 'Guest Test Customer' }),
+    });
+    assert.equal(createdCust.status, 201);
+
+    // Second guest session receives a separate empty store (zero cross-guest leakage)
+    const guest2 = await fetch(`${baseUrl}/api/auth/guest`, { method: 'POST' });
+    assert.equal(guest2.status, 200);
+    const guest2Cookies = parseSetCookies(guest2);
+    const g2Json = await guest2.json();
+    assert.notEqual(g2Json.store.id, g1Json.store.id);
+
+    const g2Custs = await fetch(`${baseUrl}/api/customers`, {
+      headers: { Cookie: cookieHeaderFromMap(guest2Cookies) },
+    }).then((r) => r.json());
+    assert.equal(g2Custs.customers.length, 0);
+  } finally {
+    await new Promise((resolve) => ctx.server.close(resolve));
+  }
+});

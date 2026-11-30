@@ -6,6 +6,7 @@ import {
   buildGoogleAuthUrl,
   getSessionWithUser,
   getUserStoreMembership,
+  loginAsGuest,
   loginWithPassword,
   logoutSession,
 } from '../auth/authService.js';
@@ -69,6 +70,26 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
     try {
       const { email, password } = req.validatedBody;
       const result = loginWithPassword(db, config, email, password);
+
+      setSessionCookie(res, result.sessionId);
+      setCsrfCookie(res, generateCsrfToken(), config);
+
+      return res.json({
+        authenticated: true,
+        user: result.user,
+        store: result.store,
+        oauth: {
+          googleEnabled: isGoogleOAuthConfigured(config),
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post('/guest', authRateLimiter, (_req, res, next) => {
+    try {
+      const result = loginAsGuest(db, config);
 
       setSessionCookie(res, result.sessionId);
       setCsrfCookie(res, generateCsrfToken(), config);

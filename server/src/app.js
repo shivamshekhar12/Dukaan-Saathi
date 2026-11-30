@@ -20,7 +20,7 @@ import { createSettingsRoutes } from './routes/settings.routes.js';
 import { createSpeechRoutes } from './routes/speech.routes.js';
 import { createTransactionsRoutes } from './routes/transactions.routes.js';
 import { createVoiceRoutes } from './routes/voice.routes.js';
-import { createWhisperFlowProvider } from './voice/providers/whisperFlow.js';
+import { createVoiceProvider } from './voice/providers/index.js';
 
 export function createApp({
   db = null,
@@ -77,7 +77,7 @@ export function createApp({
     );
     app.use('/api/export', requireAuth, requireStoreContext, createExportRoutes({ db }));
 
-    const resolvedVoiceProvider = voiceProvider || createWhisperFlowProvider(config);
+    const resolvedVoiceProvider = voiceProvider || createVoiceProvider(config);
     app.use(
       '/api/voice',
       requireAuth,

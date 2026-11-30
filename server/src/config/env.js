@@ -39,6 +39,8 @@ const EnvSchema = z.object({
   LARGE_AMOUNT_THRESHOLD_PAISE: z.coerce.number().int().positive().default(1_000_000),
 
   WISPR_FLOW_API_KEY: z.string().optional().default(''),
+  STT_PROVIDER: z.enum(['auto', 'gemini', 'wispr_flow']).default('auto'),
+  GEMINI_STT_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
   VOICE_MAX_BYTES: z.coerce.number().int().min(1024).max(26_214_400).default(10_485_760),
   VOICE_MAX_DURATION_SEC: z.coerce.number().int().min(1).max(360).default(120),
   VOICE_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(900000),
@@ -103,6 +105,8 @@ export function loadConfig(overrides = {}, { skipDotenv = false } = {}) {
     ttsRateLimitMax: parsed.TTS_RATE_LIMIT_MAX,
     largeAmountThresholdPaise: parsed.LARGE_AMOUNT_THRESHOLD_PAISE,
     wisprFlowApiKey: parsed.WISPR_FLOW_API_KEY.trim(),
+    sttProvider: parsed.STT_PROVIDER,
+    geminiSttModel: parsed.GEMINI_STT_MODEL.trim(),
     voiceMaxBytes: parsed.VOICE_MAX_BYTES,
     voiceMaxDurationSec: parsed.VOICE_MAX_DURATION_SEC,
     voiceRateLimitWindowMs: parsed.VOICE_RATE_LIMIT_WINDOW_MS,

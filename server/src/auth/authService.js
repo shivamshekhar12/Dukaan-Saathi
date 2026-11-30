@@ -185,6 +185,61 @@ async function defaultExchangeGoogleCode(config, code) {
   };
 }
 
+function provisionEmptyStoreUser(db, { name, email, googleSubject = null, storeName }) {
+  const now = new Date().toISOString();
+  const userId = crypto.randomUUID();
+  const storeId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  const settingsId = crypto.randomUUID();
+
+  withTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO users (id, name, email, password_hash, google_subject, created_at)
+       VALUES (?, ?, ?, NULL, ?, ?)`
+    ).run(userId, name, email, googleSubject, now);
+
+    db.prepare('INSERT INTO stores (id, name, created_at) VALUES (?, ?, ?)').run(
+      storeId,
+      storeName,
+      now
+    );
+
+    db.prepare(
+      'INSERT INTO store_members (id, store_id, user_id, role) VALUES (?, ?, ?, ?)'
+    ).run(memberId, storeId, userId, 'owner');
+
+    db.prepare(
+      'INSERT INTO settings (id, store_id, language, voice_enabled) VALUES (?, ?, ?, ?)'
+    ).run(settingsId, storeId, 'en', 0);
+  });
+
+  return { id: userId, name, email, created_at: now };
+}
+
+export function loginAsGuest(db, config) {
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const user = provisionEmptyStoreUser(db, {
+    name: 'Guest Shopkeeper',
+    email: `guest-${suffix}@guest.dukaansaathi.local`,
+    storeName: 'Guest Kirana Store',
+  });
+
+  const store = getUserStoreMembership(db, user.id);
+  const session = createSession(db, user.id, config.sessionTtlHours);
+
+  return {
+    sessionId: session.sessionId,
+    expiresAt: session.expiresAt,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      createdAt: user.created_at,
+    },
+    store,
+  };
+}
+
 export async function authenticateGoogleUser(
   db,
   config,
@@ -204,35 +259,12 @@ export async function authenticateGoogleUser(
     .get(profile.sub, email);
 
   if (!user) {
-    const now = new Date().toISOString();
-    const userId = crypto.randomUUID();
-    const storeId = crypto.randomUUID();
-    const memberId = crypto.randomUUID();
-    const settingsId = crypto.randomUUID();
-    const storeName = `${displayName}'s Kirana Store`;
-
-    withTransaction(db, () => {
-      db.prepare(
-        `INSERT INTO users (id, name, email, password_hash, google_subject, created_at)
-         VALUES (?, ?, ?, NULL, ?, ?)`
-      ).run(userId, displayName, email, profile.sub, now);
-
-      db.prepare('INSERT INTO stores (id, name, created_at) VALUES (?, ?, ?)').run(
-        storeId,
-        storeName,
-        now
-      );
-
-      db.prepare(
-        'INSERT INTO store_members (id, store_id, user_id, role) VALUES (?, ?, ?, ?)'
-      ).run(memberId, storeId, userId, 'owner');
-
-      db.prepare(
-        'INSERT INTO settings (id, store_id, language, voice_enabled) VALUES (?, ?, ?, ?)'
-      ).run(settingsId, storeId, 'en', 0);
+    user = provisionEmptyStoreUser(db, {
+      name: displayName,
+      email,
+      googleSubject: profile.sub,
+      storeName: `${displayName}'s Kirana Store`,
     });
-
-    user = { id: userId, name: displayName, email, created_at: now };
   } else {
     db.prepare(
       'UPDATE users SET google_subject = COALESCE(google_subject, ?) WHERE id = ?'

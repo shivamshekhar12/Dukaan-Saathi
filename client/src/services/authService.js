@@ -48,6 +48,10 @@ export const authService = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
+  loginAsGuest: () =>
+    authRequest('/api/auth/guest', {
+      method: 'POST',
+    }),
   logout: () =>
     authRequest('/api/auth/logout', {
       method: 'POST',
