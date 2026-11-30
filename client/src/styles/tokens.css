@@ -1,0 +1,89 @@
+:root {
+  /* Core Surfaces */
+  --ds-bg: #f6f4ef;
+  --ds-surface: #ffffff;
+  --ds-surface-subtle: #f0ede6;
+  --ds-surface-elevated: #ffffff;
+
+  /* Ink & Borders */
+  --ds-text: #171a1c;
+  --ds-text-muted: #525c66;
+  --ds-text-inverse: #ffffff;
+  --ds-border: #d9d5cc;
+  --ds-border-strong: #b9b3a7;
+
+  /* Brand Accent (Deep Ledger Emerald) */
+  --ds-primary: #146356;
+  --ds-primary-hover: #0e4c42;
+  --ds-primary-soft: #e6f4f1;
+  --ds-primary-border: #97cdc2;
+
+  /* Semantic States */
+  --ds-success: #15803d;
+  --ds-success-bg: #dcfce7;
+  --ds-success-border: #86efac;
+
+  --ds-warning: #b45309;
+  --ds-warning-bg: #fef3c7;
+  --ds-warning-border: #fcd34d;
+
+  --ds-error: #b91c1c;
+  --ds-error-bg: #fee2e2;
+  --ds-error-border: #fca5a5;
+
+  --ds-info: #1d4ed8;
+  --ds-info-bg: #dbeafe;
+  --ds-info-border: #93c5fd;
+
+  /* Typography */
+  --ds-font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  --ds-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --ds-text-xs: 0.75rem;
+  --ds-text-sm: 0.875rem;
+  --ds-text-base: 1rem;
+  --ds-text-lg: 1.125rem;
+  --ds-text-xl: 1.375rem;
+  --ds-text-2xl: 1.625rem;
+
+  /* Spacing */
+  --ds-space-1: 0.25rem;
+  --ds-space-2: 0.5rem;
+  --ds-space-3: 0.75rem;
+  --ds-space-4: 1rem;
+  --ds-space-5: 1.25rem;
+  --ds-space-6: 1.5rem;
+  --ds-space-8: 2rem;
+
+  /* Radii */
+  --ds-radius-sm: 8px;
+  --ds-radius-md: 12px;
+  --ds-radius-lg: 16px;
+  --ds-radius-full: 9999px;
+
+  /* Elevation & Layering */
+  --ds-shadow-sm: 0 1px 2px rgba(23, 26, 28, 0.06);
+  --ds-shadow-md: 0 4px 12px rgba(23, 26, 28, 0.08);
+  --ds-z-nav: 30;
+  --ds-z-sticky: 40;
+  --ds-z-skip: 100;
+
+  /* Touch & Layout */
+  --ds-tap-min: 44px;
+  --ds-sidebar-width: 248px;
+  --ds-content-max: 960px;
+
+  /* Legacy Compatibility Aliases */
+  --surface-bg: var(--ds-surface);
+  --surface-muted: var(--ds-surface-subtle);
+  --text-main: var(--ds-text);
+  --text-muted: var(--ds-text-muted);
+  --border-color: var(--ds-border);
+  --status-ok: var(--ds-success);
+  --status-err: var(--ds-error);
+  --space-sm: var(--ds-space-2);
+  --space-md: var(--ds-space-4);
+  --space-lg: var(--ds-space-6);
+  --radius-sm: var(--ds-radius-sm);
+  --font-sans: var(--ds-font-sans);
+}

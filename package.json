@@ -1,0 +1,24 @@
+{
+  "name": "dukaan-saathi",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "node server/src/server.js",
+    "test": "node --test tests/unit/*.test.js tests/integration/*.test.js tests/integration/typed-command-flow/*.test.js tests/api/*.test.js tests/ledger/*.test.js tests/parser/*.test.js tests/customers/*.test.js tests/voice/*.test.js tests/speech/*.test.js tests/summaries/*.test.js tests/e2e/*.test.js",
+    "test:unit": "node --test tests/unit/*.test.js",
+    "test:integration": "node --test tests/integration/*.test.js",
+    "test:api": "node --test tests/api/*.test.js",
+    "test:ledger": "node --test tests/ledger/*.test.js",
+    "test:parser": "node --test tests/parser/*.test.js",
+    "test:customers": "node --test tests/customers/*.test.js",
+    "test:voice": "node --test tests/voice/*.test.js",
+    "test:speech": "node --test tests/speech/*.test.js",
+    "test:summaries": "node --test tests/summaries/*.test.js",
+    "test:e2e": "node --test tests/e2e/*.test.js"
+  }
+}

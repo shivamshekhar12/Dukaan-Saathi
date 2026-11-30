@@ -1,0 +1,30 @@
+services:
+  dukaan-saathi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-3001}:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_PATH: /app/data/dukaan-saathi.db
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:3001}
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-in-production-dukaan-saathi-secret}
+      DEMO_EMAIL: ${DEMO_EMAIL:-demo@dukaansaathi.in}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo1234}
+      DEMO_USER_NAME: ${DEMO_USER_NAME:-Demo Shopkeeper}
+      DEMO_STORE_NAME: ${DEMO_STORE_NAME:-Demo Kirana Store}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
+      GEMINI_TTS_MODEL: ${GEMINI_TTS_MODEL:-gemini-3.8-flash-lite-tts}
+      WISPR_FLOW_API_KEY: ${WISPR_FLOW_API_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:3001/api/auth/google/callback}
+    volumes:
+      - dukaan_data:/app/data
+
+volumes:
+  dukaan_data:
