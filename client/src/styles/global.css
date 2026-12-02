@@ -60,18 +60,6 @@ textarea {
   left: var(--ds-space-3);
 }
 
-.ds-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 .ds-amount {
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -113,25 +101,9 @@ textarea {
   gap: var(--ds-space-3);
 }
 
-.ds-mobile-only {
-  display: block;
-}
-
-.ds-tablet-desktop-only {
-  display: none;
-}
-
 @media (min-width: 768px) {
   .ds-grid-2 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ds-mobile-only {
-    display: none;
-  }
-
-  .ds-tablet-desktop-only {
-    display: block;
   }
 }
 

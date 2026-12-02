@@ -21,6 +21,7 @@ import {
   formatIsoToIstDate,
   getTodayIstDate,
 } from './dateTimeUtils.js';
+import { downloadBlob, escapeCsvCell } from '../utils/exportUtils.js';
 import { getFirebaseClients } from './firebaseClient.js';
 import {
   DEFAULT_CACHE_TTL_MS,
@@ -1198,41 +1199,24 @@ export const firebaseLedgerApi = {
       (b.occurred_at || '').localeCompare(a.occurred_at || '')
     );
 
-    const escapeCell = (val) => {
-      if (val === null || val === undefined) return '';
-      let str = String(val);
-      if (/^[\s]*[=+\-@\t\r]/.test(str)) str = `'${str}`;
-      if (/[",\r\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
-      return str;
-    };
-
     const header = 'id,occurred_at,created_at,type,customer_name,amount_paise,amount_inr,description,reverses_id';
     const lines = sorted.map((r) => {
       const paise = Number(r.amount_paise || 0);
       const inr = `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, '0')}`;
       return [
-        escapeCell(r.id),
-        escapeCell(r.occurred_at),
-        escapeCell(r.created_at),
-        escapeCell(r.type),
-        escapeCell((r.customer_id && custMap.get(r.customer_id)) || r.customer_name || ''),
-        escapeCell(paise),
-        escapeCell(inr),
-        escapeCell(r.description || ''),
-        escapeCell(r.reverses_id || ''),
+        escapeCsvCell(r.id),
+        escapeCsvCell(r.occurred_at),
+        escapeCsvCell(r.created_at),
+        escapeCsvCell(r.type),
+        escapeCsvCell((r.customer_id && custMap.get(r.customer_id)) || r.customer_name || ''),
+        escapeCsvCell(paise),
+        escapeCsvCell(inr),
+        escapeCsvCell(r.description || ''),
+        escapeCsvCell(r.reverses_id || ''),
       ].join(',');
     });
 
-    const csv = [header, ...lines].join('\r\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'dukaan-saathi-transactions.csv';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadBlob('dukaan-saathi-transactions.csv', [header, ...lines].join('\r\n'), 'text/csv;charset=utf-8');
   },
 
   // ---------------- DASHBOARD ----------------

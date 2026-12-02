@@ -10,6 +10,12 @@ import { getTransactionPresentation } from './transactionPresentation.js';
 
 export { buildOccurredAtFromDateInput, formatIsoToIstDate, getTodayIstDate };
 
+const SHORT_LABEL_FMT = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  day: '2-digit',
+  month: 'short',
+});
+
 export function computeDashboardAnalytics(transactions = [], days = 7) {
   const safeDays = days === 30 ? 30 : 7;
   const todayStr = getTodayIstDate();
@@ -17,18 +23,13 @@ export function computeDashboardAnalytics(transactions = [], days = 7) {
 
   const buckets = [];
   const bucketMap = new Map();
-  const shortLabelFmt = new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    day: '2-digit',
-    month: 'short',
-  });
 
   for (let i = safeDays - 1; i >= 0; i -= 1) {
     const dayMs = todayMidnightMs - i * 86400000;
     const dateKey = formatIsoToIstDate(new Date(dayMs));
     const entry = {
       date: dateKey,
-      label: shortLabelFmt.format(new Date(dayMs)),
+      label: SHORT_LABEL_FMT.format(new Date(dayMs)),
       salesPaise: 0,
       cashSalesPaise: 0,
       upiSalesPaise: 0,

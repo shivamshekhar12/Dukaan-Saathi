@@ -11,19 +11,7 @@ import {
   getTodayIstDate,
 } from '../../services/dateTimeUtils.js';
 import { transactionService } from '../../services/transactionService.js';
-import { escapeCsvCell, escapeExcelHtmlCell } from '../../utils/exportUtils.js';
-
-function downloadTextBlob(filename, content, mimeType) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
+import { downloadBlob, escapeCsvCell, escapeExcelHtmlCell } from '../../utils/exportUtils.js';
 
 export function ReportsView({ user, store }) {
   const [reportType, setReportType] = useState('sales');
@@ -167,7 +155,7 @@ export function ReportsView({ user, store }) {
       reportData.columns.map(escapeCsvCell).join(','),
       ...reportData.rows.map((r) => r.map(escapeCsvCell).join(',')),
     ];
-    downloadTextBlob(`dukaan-saathi-${reportType}-${startDate}.csv`, lines.join('\r\n'), 'text/csv;charset=utf-8');
+    downloadBlob(`dukaan-saathi-${reportType}-${startDate}.csv`, lines.join('\r\n'), 'text/csv;charset=utf-8');
   }
 
   function handleExportExcel() {
@@ -177,7 +165,7 @@ export function ReportsView({ user, store }) {
       .join('');
     const safeHeading = `${escapeExcelHtmlCell(reportData.title)} (${escapeExcelHtmlCell(startDate)} to ${escapeExcelHtmlCell(endDate)})`;
     const html = `<html><head><meta charset="UTF-8"/></head><body><h3>${safeHeading}</h3><table border="1">${headerRow}${bodyRows}</table></body></html>`;
-    downloadTextBlob(`dukaan-saathi-${reportType}-${startDate}.xls`, html, 'application/vnd.ms-excel');
+    downloadBlob(`dukaan-saathi-${reportType}-${startDate}.xls`, html, 'application/vnd.ms-excel');
   }
 
   return (

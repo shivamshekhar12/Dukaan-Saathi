@@ -297,20 +297,32 @@ export async function startHoldToTalkRecording({ onLevel } = {}) {
   const source = audioCtx.createMediaStreamSource(stream);
   const processor = audioCtx.createScriptProcessor(4096, 1, 1);
   const chunks = [];
+  let totalSamples = 0;
+  const maxSamples = (audioCtx.sampleRate || 48000) * 120;
+  let lastLevelAt = 0;
+  let lastLevelVal = -1;
   let finished = false;
 
   processor.onaudioprocess = (event) => {
-    if (finished) return;
+    if (finished || totalSamples >= maxSamples) return;
     const channelData = event.inputBuffer.getChannelData(0);
     chunks.push(new Float32Array(channelData));
+    totalSamples += channelData.length;
 
     if (onLevel) {
+      const now = Date.now();
+      if (now - lastLevelAt < 100) return;
       let sumSquares = 0;
       for (let i = 0; i < channelData.length; i += 1) {
         sumSquares += channelData[i] * channelData[i];
       }
       const rms = Math.sqrt(sumSquares / channelData.length);
-      onLevel(Math.min(1, rms * 6));
+      const nextLevel = Math.min(1, rms * 6);
+      if (Math.abs(nextLevel - lastLevelVal) >= 0.05 || nextLevel === 0) {
+        lastLevelAt = now;
+        lastLevelVal = nextLevel;
+        onLevel(nextLevel);
+      }
     }
   };
 

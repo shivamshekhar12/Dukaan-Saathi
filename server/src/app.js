@@ -38,6 +38,7 @@ export function createApp({
       contentSecurityPolicy: {
         directives: {
           ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+          'img-src': ["'self'", 'data:'],
           'media-src': ["'self'", 'blob:'],
         },
       },

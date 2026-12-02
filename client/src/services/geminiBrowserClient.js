@@ -1,31 +1,18 @@
 import {
+  getSessionGeminiKey,
+  isBrowserGeminiConfigured,
+  setSessionGeminiKey,
+} from './geminiKeyStorage.js';
+import {
   matchCustomerSmart,
   normalizeDurationPhrases,
   sanitizeCustomerNameCandidate,
 } from './localCommandParser.js';
 
-const GEMINI_KEY_STORAGE_KEY = 'ds_gemini_api_key';
+export { getSessionGeminiKey, isBrowserGeminiConfigured, setSessionGeminiKey };
+
 const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
-
-export function getSessionGeminiKey() {
-  if (typeof sessionStorage === 'undefined') return '';
-  return (sessionStorage.getItem(GEMINI_KEY_STORAGE_KEY) || '').trim();
-}
-
-export function setSessionGeminiKey(key) {
-  if (typeof sessionStorage === 'undefined') return;
-  const trimmed = String(key || '').trim();
-  if (trimmed) {
-    sessionStorage.setItem(GEMINI_KEY_STORAGE_KEY, trimmed);
-  } else {
-    sessionStorage.removeItem(GEMINI_KEY_STORAGE_KEY);
-  }
-}
-
-export function isBrowserGeminiConfigured() {
-  return Boolean(getSessionGeminiKey());
-}
 
 function buildMultilingualPrompt({ text, activeCustomers, speechLocale }) {
   const names =
@@ -330,20 +317,29 @@ export async function parseCommandWithBrowserGemini({
   const activeCustomers = allCustomers.filter((c) => !c.archivedAt);
   const prompt = buildMultilingualPrompt({ text, activeCustomers, speechLocale });
 
-  const response = await fetchImpl(GEMINI_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.1,
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 12_000) : null;
+
+  let response;
+  try {
+    response = await fetchImpl(GEMINI_ENDPOINT, {
+      method: 'POST',
+      signal: controller?.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
       },
-    }),
-  });
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.1,
+        },
+      }),
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   if (!response.ok) {
     throw new Error(`Gemini API request failed (${response.status})`);

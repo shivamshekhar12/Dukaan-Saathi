@@ -25,10 +25,13 @@ export function createWhisperFlowProvider(config, { fetchImpl = fetch } = {}) {
         );
       }
 
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 25_000);
       let response;
       try {
         response = await fetchImpl(WISPR_FLOW_REST_URL, {
           method: 'POST',
+          signal: controller.signal,
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${config.wisprFlowApiKey}`,
@@ -49,8 +52,10 @@ export function createWhisperFlowProvider(config, { fetchImpl = fetch } = {}) {
         throw new AppError(
           503,
           'voice_provider_error',
-          `Failed to reach Wispr Flow API: ${err?.message || 'network error'}`
+          `Failed to reach Wispr Flow API: ${err?.name === 'AbortError' ? 'request timed out' : err?.message || 'network error'}`
         );
+      } finally {
+        clearTimeout(timer);
       }
 
       if (!response.ok) {

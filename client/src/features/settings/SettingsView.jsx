@@ -36,10 +36,11 @@ import {
   getSessionGeminiKey,
   isBrowserGeminiConfigured,
   setSessionGeminiKey,
-} from '../../services/geminiBrowserClient.js';
+} from '../../services/geminiKeyStorage.js';
 import { FUTURE_REGIONAL_LANGUAGES } from '../../services/i18n.js';
 import { updateSpeechSettings } from '../../services/speechService.js';
 import { transactionService } from '../../services/transactionService.js';
+import { downloadBlob } from '../../utils/exportUtils.js';
 
 export function SettingsView({
   user,
@@ -581,15 +582,11 @@ export function SettingsView({
                     customers: custRes?.customers || [],
                     transactions: txRes?.transactions || [],
                   });
-                  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `dukaan-saathi-backup-${new Date().toISOString().slice(0, 10)}.json`;
-                  document.body.appendChild(a);
-                  a.click();
-                  a.remove();
-                  URL.revokeObjectURL(url);
+                  downloadBlob(
+                    `dukaan-saathi-backup-${new Date().toISOString().slice(0, 10)}.json`,
+                    JSON.stringify(backup, null, 2),
+                    'application/json'
+                  );
                   setDataMsg('Full JSON backup downloaded.');
                   await loadSettingsExtras();
                 } catch (err) {

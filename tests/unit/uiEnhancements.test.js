@@ -71,8 +71,10 @@ describe('UI Redesign & Feature Enhancements', () => {
     assert.match(contactBtnSrc, /navigator\.contacts\.select/);
     assert.match(khataChatSrc, /ds-chat-row--left/);
     assert.match(khataChatSrc, /ds-chat-row--right/);
-    assert.match(khataChatSrc, /Today/);
-    assert.match(khataChatSrc, /Yesterday/);
+    assert.match(khataChatSrc, /formatIstDateSeparator/);
+    const dtUtilsSrc = readClient('services/dateTimeUtils.js');
+    assert.match(dtUtilsSrc, /Today/);
+    assert.match(dtUtilsSrc, /Yesterday/);
   });
 
   it('Backend tracks paymentMethod (cash/upi), lastTransactionAt, purchases, and outstanding udhaar accurately', () => {

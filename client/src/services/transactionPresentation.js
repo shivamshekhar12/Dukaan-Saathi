@@ -1,6 +1,3 @@
-const TAG_PATTERN =
-  /^(\s*\[(?:UPI|Cash|Transfer In|Transfer Out|Edited|Purchased|Not Purchased|Qty:[^\]]+)\]\s*)+/i;
-
 export function extractBillMetadata(rawDescription) {
   const raw = String(rawDescription || '');
   const transferIn = /\[Transfer In\]/i.test(raw);
@@ -190,8 +187,4 @@ export function getTransactionPresentation(txn) {
     cleanDescription: meta.cleanText,
     meta,
   };
-}
-
-export function stripAllTagsForInput(rawDescription) {
-  return String(rawDescription || '').replace(TAG_PATTERN, '').trim();
 }

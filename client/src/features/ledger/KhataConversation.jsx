@@ -9,8 +9,8 @@ import { loadBusinessData } from '../../services/businessStore.js';
 import { formatPaiseToRupees } from '../../services/commandService.js';
 import {
   formatIsoToIstDate,
+  formatIstDateSeparator,
   formatIstTime,
-  getTodayIstDate,
 } from '../../services/dateTimeUtils.js';
 import { getTransactionPresentation } from '../../services/transactionPresentation.js';
 import {
@@ -21,22 +21,6 @@ import { InvoicePreviewModal } from '../billing/InvoicePreviewModal.jsx';
 import { AttachmentZoomModal } from './AttachmentPicker.jsx';
 import { EditTransactionModal } from './EditTransactionModal.jsx';
 import { TransactionTypeIcon } from './TransactionIcon.jsx';
-
-function formatDateSeparator(dateKey) {
-  const todayKey = getTodayIstDate();
-  const yesterday = formatIsoToIstDate(new Date(Date.now() - 86400000));
-  if (dateKey === todayKey) return 'Today';
-  if (dateKey === yesterday) return 'Yesterday';
-
-  const d = new Date(`${dateKey}T12:00:00+05:30`);
-  if (Number.isNaN(d.getTime())) return dateKey;
-  return d.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Asia/Kolkata',
-  });
-}
 
 export function KhataConversation({
   transactions,
@@ -113,7 +97,7 @@ export function KhataConversation({
       const key = formatIsoToIstDate(txn.occurredAt) || 'Unknown Date';
       let lastGroup = groups[groups.length - 1];
       if (!lastGroup || lastGroup.dateKey !== key) {
-        lastGroup = { dateKey: key, label: formatDateSeparator(key), items: [] };
+        lastGroup = { dateKey: key, label: formatIstDateSeparator(key), items: [] };
         groups.push(lastGroup);
       }
       lastGroup.items.push(txn);

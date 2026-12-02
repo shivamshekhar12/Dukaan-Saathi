@@ -67,32 +67,45 @@ export function createGeminiSttProvider(config, { client } = {}) {
         'Transcribe the attached audio clip verbatim for a shopkeeper ledger command.';
 
       let interaction;
+      let timer;
       try {
-        interaction = await genaiClient.interactions.create({
-          model: config.geminiSttModel || 'gemini-3.5-flash-lite',
-          input: [
-            { type: 'text', text: promptText },
-            {
-              type: 'audio',
-              data: audioBuffer.toString('base64'),
-              mime_type: 'audio/wav',
-            },
-          ],
-          system_instruction: buildSttSystemInstruction({ languages, dictionaryContext }),
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: GEMINI_STT_JSON_SCHEMA,
-          },
+        const timeoutPromise = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const timeoutErr = new Error('request timed out');
+            timeoutErr.status = 504;
+            reject(timeoutErr);
+          }, 25_000);
         });
+        interaction = await Promise.race([
+          genaiClient.interactions.create({
+            model: config.geminiSttModel || 'gemini-3.5-flash-lite',
+            input: [
+              { type: 'text', text: promptText },
+              {
+                type: 'audio',
+                data: audioBuffer.toString('base64'),
+                mime_type: 'audio/wav',
+              },
+            ],
+            system_instruction: buildSttSystemInstruction({ languages, dictionaryContext }),
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: GEMINI_STT_JSON_SCHEMA,
+            },
+          }),
+          timeoutPromise,
+        ]);
       } catch (err) {
-        const status = err?.status === 503 || err?.status === 429 ? 503 : 502;
+        const status = err?.status === 503 || err?.status === 429 || err?.status === 504 ? 503 : 502;
         throw new AppError(
           status,
           'voice_provider_error',
           `Gemini speech recognition failed: ${err?.error?.message || err?.message || 'provider error'}`
         );
+      } finally {
+        clearTimeout(timer);
       }
 
       const rawText = interaction?.output_text;

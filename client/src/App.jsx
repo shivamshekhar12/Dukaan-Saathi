@@ -3,7 +3,6 @@ import { Plus, RotateCcw } from 'lucide-react';
 import { Button } from './components/Button.jsx';
 import { StateBanner } from './components/StateBanner.jsx';
 import { LoginForm } from './features/auth/LoginForm.jsx';
-import { CommandResult } from './features/commands/CommandResult.jsx';
 import { AppLockGate } from './features/settings/AppLockGate.jsx';
 import { AudioPlaybackControls } from './features/speech/AudioPlaybackControls.jsx';
 import { VoiceControls } from './features/voice/VoiceControls.jsx';
@@ -68,6 +67,11 @@ const BusinessToolsView = lazy(() =>
 const BusinessSwitcherModal = lazy(() =>
   import('./features/settings/BusinessSwitcherModal.jsx').then((m) => ({
     default: m.BusinessSwitcherModal,
+  }))
+);
+const CommandResult = lazy(() =>
+  import('./features/commands/CommandResult.jsx').then((m) => ({
+    default: m.CommandResult,
   }))
 );
 
@@ -544,45 +548,47 @@ export function App() {
                 />
               )}
 
-              <CommandResult
-                result={parseResult}
-                rawText={rawText}
-                customers={customers}
-                user={auth.user}
-                store={auth.store}
-                speechStatus={speechStatus}
-                voiceReplyMeta={lastCommandMeta}
-                onVoiceReplyState={setIsVoiceReplying}
-                onFollowUpResult={(res, text) => handleParsed(res, text, lastCommandMeta)}
-                onConfirmed={handleConfirmed}
-                onClear={() => {
-                  stopVoiceReply();
-                  setIsVoiceReplying(false);
-                  setParseResult(null);
-                  setCommandError('');
-                }}
-                onError={(err) => setCommandError(err?.message || 'Command processing failed')}
-                onNavigate={(view) => handleSelectView(view)}
-                onOpenCustomer={(custId) => {
-                  setSelectedCustomerId(custId);
-                  setActiveView('customers');
-                }}
-                onOpenManualModal={() => {
-                  setSmartBillCustomerId('');
-                  setSmartBillOptionId('');
-                  setManualOpen(true);
-                }}
-                onWorkspaceChanged={loadWorkspaceData}
-                onSpeechSettingsChanged={setSpeechStatus}
-                onRunCommand={async (cmdText) => {
-                  try {
-                    const res = await commandService.parseCommand(cmdText);
-                    handleParsed(res, cmdText);
-                  } catch (err) {
-                    setCommandError(err?.message || 'Command failed');
-                  }
-                }}
-              />
+              {parseResult && (
+                <CommandResult
+                  result={parseResult}
+                  rawText={rawText}
+                  customers={customers}
+                  user={auth.user}
+                  store={auth.store}
+                  speechStatus={speechStatus}
+                  voiceReplyMeta={lastCommandMeta}
+                  onVoiceReplyState={setIsVoiceReplying}
+                  onFollowUpResult={(res, text) => handleParsed(res, text, lastCommandMeta)}
+                  onConfirmed={handleConfirmed}
+                  onClear={() => {
+                    stopVoiceReply();
+                    setIsVoiceReplying(false);
+                    setParseResult(null);
+                    setCommandError('');
+                  }}
+                  onError={(err) => setCommandError(err?.message || 'Command processing failed')}
+                  onNavigate={(view) => handleSelectView(view)}
+                  onOpenCustomer={(custId) => {
+                    setSelectedCustomerId(custId);
+                    setActiveView('customers');
+                  }}
+                  onOpenManualModal={() => {
+                    setSmartBillCustomerId('');
+                    setSmartBillOptionId('');
+                    setManualOpen(true);
+                  }}
+                  onWorkspaceChanged={loadWorkspaceData}
+                  onSpeechSettingsChanged={setSpeechStatus}
+                  onRunCommand={async (cmdText) => {
+                    try {
+                      const res = await commandService.parseCommand(cmdText);
+                      handleParsed(res, cmdText);
+                    } catch (err) {
+                      setCommandError(err?.message || 'Command failed');
+                    }
+                  }}
+                />
+              )}
             </section>
           )}
 

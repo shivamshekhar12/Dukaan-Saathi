@@ -18,6 +18,21 @@ export function DailySummaryCard({
     ? `Daily summary for ${summary.date}: Total Sales ${formatPaiseToRupees(summary.sales_paise)}, Cash Sales ${formatPaiseToRupees(summary.cash_sales_paise ?? summary.sales_paise)}, UPI Sales ${formatPaiseToRupees(summary.upi_sales_paise ?? 0)}, Credit Given ${formatPaiseToRupees(summary.credit_paise)}, Repayments ${formatPaiseToRupees(summary.repayments_paise)}, Expenses ${formatPaiseToRupees(summary.expenses_paise)}, Purchases ${formatPaiseToRupees(summary.purchases_paise ?? 0)}.`
     : '';
 
+  function kpiNavProps(target) {
+    if (!onNavigate) return {};
+    return {
+      role: 'button',
+      tabIndex: 0,
+      onClick: () => onNavigate(target),
+      onKeyDown: (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onNavigate(target);
+        }
+      },
+    };
+  }
+
   return (
     <Card
       aria-label="Daily Summary"
@@ -52,89 +67,49 @@ export function DailySummaryCard({
         ) : !summary ? null : (
           <>
             <div className="ds-kpi-grid">
-              <div
-                className="ds-kpi ds-kpi--blue ds-kpi--clickable"
-                role={onNavigate ? 'button' : undefined}
-                tabIndex={onNavigate ? 0 : undefined}
-                onClick={() => onNavigate?.('billing')}
-              >
+              <div className="ds-kpi ds-kpi--blue ds-kpi--clickable" {...kpiNavProps('billing')}>
                 <div className="ds-kpi-label">Today&apos;s Sales</div>
                 <div className="ds-kpi-value ds-tx-amount--blue">
                   {formatPaiseToRupees(summary.sales_paise)}
                 </div>
               </div>
-              <div
-                className="ds-kpi ds-kpi--blue ds-kpi--clickable"
-                role={onNavigate ? 'button' : undefined}
-                tabIndex={onNavigate ? 0 : undefined}
-                onClick={() => onNavigate?.('cashbook')}
-              >
+              <div className="ds-kpi ds-kpi--blue ds-kpi--clickable" {...kpiNavProps('cashbook')}>
                 <div className="ds-kpi-label">Cash Received (Sales)</div>
                 <div className="ds-kpi-value ds-tx-amount--blue">
                   {formatPaiseToRupees(summary.cash_sales_paise ?? summary.sales_paise)}
                 </div>
               </div>
-              <div
-                className="ds-kpi ds-kpi--blue ds-kpi--clickable"
-                role={onNavigate ? 'button' : undefined}
-                tabIndex={onNavigate ? 0 : undefined}
-                onClick={() => onNavigate?.('collections')}
-              >
+              <div className="ds-kpi ds-kpi--blue ds-kpi--clickable" {...kpiNavProps('collections')}>
                 <div className="ds-kpi-label">UPI Received</div>
                 <div className="ds-kpi-value ds-tx-amount--blue">
                   {formatPaiseToRupees(summary.upi_sales_paise ?? 0)}
                 </div>
               </div>
-              <div
-                className="ds-kpi ds-kpi--orange ds-kpi--clickable"
-                role={onNavigate ? 'button' : undefined}
-                tabIndex={onNavigate ? 0 : undefined}
-                onClick={() => onNavigate?.('customers')}
-              >
+              <div className="ds-kpi ds-kpi--orange ds-kpi--clickable" {...kpiNavProps('customers')}>
                 <div className="ds-kpi-label">Credit Given (Udhaar)</div>
                 <div className="ds-kpi-value ds-tx-amount--orange">
                   {formatPaiseToRupees(summary.credit_paise)}
                 </div>
               </div>
-              <div
-                className="ds-kpi ds-kpi--green ds-kpi--clickable"
-                role={onNavigate ? 'button' : undefined}
-                tabIndex={onNavigate ? 0 : undefined}
-                onClick={() => onNavigate?.('collections')}
-              >
+              <div className="ds-kpi ds-kpi--green ds-kpi--clickable" {...kpiNavProps('collections')}>
                 <div className="ds-kpi-label">Repayments Received</div>
                 <div className="ds-kpi-value ds-tx-amount--green">
                   {formatPaiseToRupees(summary.repayments_paise)}
                 </div>
               </div>
-              <div
-                className="ds-kpi ds-kpi--red ds-kpi--clickable"
-                role={onNavigate ? 'button' : undefined}
-                tabIndex={onNavigate ? 0 : undefined}
-                onClick={() => onNavigate?.('cashbook')}
-              >
+              <div className="ds-kpi ds-kpi--red ds-kpi--clickable" {...kpiNavProps('cashbook')}>
                 <div className="ds-kpi-label">Today&apos;s Expenses</div>
                 <div className="ds-kpi-value ds-tx-amount--red">
                   {formatPaiseToRupees(summary.expenses_paise)}
                 </div>
               </div>
-              <div
-                className="ds-kpi ds-kpi--purple ds-kpi--clickable"
-                role={onNavigate ? 'button' : undefined}
-                tabIndex={onNavigate ? 0 : undefined}
-                onClick={() => onNavigate?.('billing')}
-              >
+              <div className="ds-kpi ds-kpi--purple ds-kpi--clickable" {...kpiNavProps('billing')}>
                 <div className="ds-kpi-label">Total Purchases</div>
                 <div className="ds-kpi-value ds-tx-amount--purple">
                   {formatPaiseToRupees(summary.purchases_paise ?? 0)}
                 </div>
               </div>
-              <div
-                className="ds-kpi ds-kpi--orange ds-kpi--clickable"
-                role={onNavigate ? 'button' : undefined}
-                tabIndex={onNavigate ? 0 : undefined}
-                onClick={() => onNavigate?.('collections')}
-              >
+              <div className="ds-kpi ds-kpi--orange ds-kpi--clickable" {...kpiNavProps('collections')}>
                 <div className="ds-kpi-label">Outstanding Udhaar</div>
                 <div className="ds-kpi-value ds-tx-amount--orange">
                   {formatPaiseToRupees(summary.total_outstanding_udhaar_paise ?? 0)}

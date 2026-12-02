@@ -3,7 +3,7 @@ import { Globe } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Card } from '../../components/Card.jsx';
 import { IS_FIREBASE_MODE } from '../../services/firebaseClient.js';
-import { isBrowserGeminiConfigured } from '../../services/geminiBrowserClient.js';
+import { isBrowserGeminiConfigured } from '../../services/geminiKeyStorage.js';
 import {
   SPEECH_LANGUAGES,
   getPreferredSpeechLocale,
@@ -158,7 +158,7 @@ export function VoiceControls({
       const startMs = Date.now();
       timerRef.current = setInterval(() => {
         setElapsedSec(Math.floor((Date.now() - startMs) / 1000));
-      }, 250);
+      }, 1000);
     };
 
     // On Firebase Spark (or browser-only speech mode), start SpeechRecognition synchronously

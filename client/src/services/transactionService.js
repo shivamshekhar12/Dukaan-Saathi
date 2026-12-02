@@ -1,6 +1,7 @@
 import { authRequest } from './authService.js';
 import { IS_FIREBASE_MODE } from './firebaseClient.js';
 import { firebaseLedgerApi } from './firebaseStore.js';
+import { downloadBlob } from '../utils/exportUtils.js';
 
 export function generateIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -157,13 +158,6 @@ export const transactionService = {
       throw new Error(data?.message || `Export failed (${res.status})`);
     }
     const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'dukaan-saathi-transactions.csv';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    downloadBlob('dukaan-saathi-transactions.csv', blob);
   },
 };
