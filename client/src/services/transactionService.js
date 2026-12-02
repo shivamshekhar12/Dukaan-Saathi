@@ -1,4 +1,6 @@
 import { authRequest } from './authService.js';
+import { IS_FIREBASE_MODE } from './firebaseClient.js';
+import { firebaseLedgerApi } from './firebaseStore.js';
 
 export function generateIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -8,27 +10,25 @@ export function generateIdempotencyKey() {
 }
 
 export const transactionService = {
-  confirmTransaction: ({
-    type,
-    customer_id,
-    amount_paise,
-    description,
-    occurred_at,
-    idempotency_key,
-  }) =>
-    authRequest('/api/transactions', {
-      method: 'POST',
-      body: JSON.stringify({
-        type,
-        customer_id: customer_id ?? null,
-        amount_paise,
-        description: description ?? null,
-        occurred_at: occurred_at ?? null,
-        idempotency_key,
-      }),
-    }),
+  confirmTransaction: (payload) =>
+    IS_FIREBASE_MODE
+      ? firebaseLedgerApi.confirmTransaction(payload)
+      : authRequest('/api/transactions', {
+          method: 'POST',
+          body: JSON.stringify({
+            type: payload.type,
+            customer_id: payload.customer_id ?? null,
+            amount_paise: payload.amount_paise,
+            description: payload.description ?? null,
+            payment_method: payload.payment_method ?? payload.paymentMethod ?? null,
+            occurred_at: payload.occurred_at ?? null,
+            idempotency_key: payload.idempotency_key,
+          }),
+        }),
 
-  listCustomers: ({ search = '', includeArchived = false, page = 1, limit = 100 } = {}) => {
+  listCustomers: (opts = {}) => {
+    if (IS_FIREBASE_MODE) return firebaseLedgerApi.listCustomers(opts);
+    const { search = '', includeArchived = false, page = 1, limit = 100 } = opts;
     const params = new URLSearchParams();
     if (search) params.set('search', search);
     if (includeArchived) params.set('includeArchived', 'true');
@@ -38,31 +38,43 @@ export const transactionService = {
   },
 
   getCustomer: (customerId) =>
-    authRequest(`/api/customers/${encodeURIComponent(customerId)}`),
+    IS_FIREBASE_MODE
+      ? firebaseLedgerApi.getCustomer(customerId)
+      : authRequest(`/api/customers/${encodeURIComponent(customerId)}`),
 
   createCustomer: ({ name, phone }) =>
-    authRequest('/api/customers', {
-      method: 'POST',
-      body: JSON.stringify({ name, phone: phone || null }),
-    }),
+    IS_FIREBASE_MODE
+      ? firebaseLedgerApi.createCustomer({ name, phone })
+      : authRequest('/api/customers', {
+          method: 'POST',
+          body: JSON.stringify({ name, phone: phone || null }),
+        }),
 
   updateCustomer: (customerId, { name, phone }) =>
-    authRequest(`/api/customers/${encodeURIComponent(customerId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ name, phone: phone || null }),
-    }),
+    IS_FIREBASE_MODE
+      ? firebaseLedgerApi.updateCustomer(customerId, { name, phone })
+      : authRequest(`/api/customers/${encodeURIComponent(customerId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ name, phone: phone || null }),
+        }),
 
   archiveCustomer: (customerId) =>
-    authRequest(`/api/customers/${encodeURIComponent(customerId)}/archive`, {
-      method: 'POST',
-    }),
+    IS_FIREBASE_MODE
+      ? firebaseLedgerApi.archiveCustomer(customerId)
+      : authRequest(`/api/customers/${encodeURIComponent(customerId)}/archive`, {
+          method: 'POST',
+        }),
 
   restoreCustomer: (customerId) =>
-    authRequest(`/api/customers/${encodeURIComponent(customerId)}/restore`, {
-      method: 'POST',
-    }),
+    IS_FIREBASE_MODE
+      ? firebaseLedgerApi.restoreCustomer(customerId)
+      : authRequest(`/api/customers/${encodeURIComponent(customerId)}/restore`, {
+          method: 'POST',
+        }),
 
-  getCustomerTransactions: (customerId, { page = 1, limit = 10 } = {}) => {
+  getCustomerTransactions: (customerId, opts = {}) => {
+    if (IS_FIREBASE_MODE) return firebaseLedgerApi.getCustomerTransactions(customerId, opts);
+    const { page = 1, limit = 10 } = opts;
     const params = new URLSearchParams({
       page: String(page),
       limit: String(limit),
@@ -73,18 +85,25 @@ export const transactionService = {
   },
 
   getCustomerBalance: (customerId) =>
-    authRequest(`/api/customers/${encodeURIComponent(customerId)}/balance`),
+    IS_FIREBASE_MODE
+      ? firebaseLedgerApi.getCustomerBalance(customerId)
+      : authRequest(`/api/customers/${encodeURIComponent(customerId)}/balance`),
 
   reverseTransaction: (transactionId, { description, idempotency_key }) =>
-    authRequest(`/api/transactions/${encodeURIComponent(transactionId)}/reverse`, {
-      method: 'POST',
-      body: JSON.stringify({
-        description: description || null,
-        idempotencyKey: idempotency_key || null,
-      }),
-    }),
+    IS_FIREBASE_MODE
+      ? firebaseLedgerApi.reverseTransaction(transactionId, { description, idempotency_key })
+      : authRequest(`/api/transactions/${encodeURIComponent(transactionId)}/reverse`, {
+          method: 'POST',
+          body: JSON.stringify({
+            description: description || null,
+            idempotencyKey: idempotency_key || null,
+          }),
+        }),
 
   async exportTransactionsCsv() {
+    if (IS_FIREBASE_MODE) {
+      return firebaseLedgerApi.exportTransactionsCsv();
+    }
     const res = await fetch('/api/export/transactions', {
       credentials: 'include',
     });

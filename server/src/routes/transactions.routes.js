@@ -16,14 +16,14 @@ import {
 export function createTransactionsRoutes({ db }) {
   const router = Router();
 
-  router.post('/', requireCsrf, validateBody(CreateTransactionSchema), (req, res, next) => {
+  router.post('/', requireCsrf, validateBody(CreateTransactionSchema), async (req, res, next) => {
     try {
       const headerKey = req.get('idempotency-key');
       const payload = {
         ...req.validatedBody,
         idempotencyKey: req.validatedBody.idempotencyKey || headerKey || null,
       };
-      const { transaction, created, customerBalance } = confirmTransaction({
+      const { transaction, created, customerBalance } = await confirmTransaction({
         db,
         storeId: req.storeId,
         payload,
@@ -38,18 +38,18 @@ export function createTransactionsRoutes({ db }) {
     }
   });
 
-  router.get('/', validateQuery(ListTransactionsQuerySchema), (req, res, next) => {
+  router.get('/', validateQuery(ListTransactionsQuerySchema), async (req, res, next) => {
     try {
-      const result = listTransactions(db, req.storeId, req.validatedQuery);
+      const result = await listTransactions(db, req.storeId, req.validatedQuery);
       return res.json(result);
     } catch (err) {
       return next(err);
     }
   });
 
-  router.get('/:id', (req, res, next) => {
+  router.get('/:id', async (req, res, next) => {
     try {
-      const transaction = getTransactionById(db, req.storeId, req.params.id);
+      const transaction = await getTransactionById(db, req.storeId, req.params.id);
       return res.json({ transaction });
     } catch (err) {
       return next(err);
@@ -60,14 +60,14 @@ export function createTransactionsRoutes({ db }) {
     '/:id/reverse',
     requireCsrf,
     validateBody(ReverseTransactionSchema),
-    (req, res, next) => {
+    async (req, res, next) => {
       try {
         const headerKey = req.get('idempotency-key');
         const payload = {
           ...req.validatedBody,
           idempotencyKey: req.validatedBody.idempotencyKey || headerKey || null,
         };
-        const { transaction, created } = reverseTransaction(
+        const { transaction, created } = await reverseTransaction(
           db,
           req.storeId,
           req.params.id,

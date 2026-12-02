@@ -1,19 +1,42 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Globe } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Card } from '../../components/Card.jsx';
+import { IS_FIREBASE_MODE } from '../../services/firebaseClient.js';
+import { isBrowserGeminiConfigured } from '../../services/geminiBrowserClient.js';
+import {
+  SPEECH_LANGUAGES,
+  getPreferredSpeechLocale,
+  setPreferredSpeechLocale,
+} from '../../services/languageCatalog.js';
 import {
   getVoiceStatus,
   isBrowserVoiceSupported,
   isLiveSpeechPreviewSupported,
+  isMobileBrowser,
   startHoldToTalkRecording,
   startLiveSpeechPreview,
   transcribeAudioBlob,
 } from '../../services/voiceService.js';
+import {
+  detectResponseLocale,
+  stopVoiceReply,
+} from '../../services/voiceResponder.js';
 import { MicrophoneButton } from './MicrophoneButton.jsx';
 import { RecordingState } from './RecordingState.jsx';
 import { TranscriptEditor } from './TranscriptEditor.jsx';
 
 const BAR_WEIGHTS = [0.45, 0.8, 1, 0.75, 0.5];
+
+const ASSISTANT_STATE_META = {
+  idle: { label: 'Idle', tone: 'neutral', text: 'Ready to listen — tap the mic button and speak.' },
+  listening: { label: 'Listening', tone: 'error', text: 'Listening to your voice...' },
+  processing: { label: 'Processing', tone: 'info', text: 'Understanding your command...' },
+  clarification: { label: 'Clarification', tone: 'warning', text: 'Asking for missing details...' },
+  confirmation: { label: 'Confirmation', tone: 'info', text: 'Review transaction details before saving.' },
+  success: { label: 'Success', tone: 'success', text: 'Transaction saved successfully.' },
+  error: { label: 'Error', tone: 'error', text: 'Something went wrong — you can retry or type below.' },
+};
 
 function formatElapsed(seconds) {
   const mins = Math.floor(seconds / 60);
@@ -21,7 +44,12 @@ function formatElapsed(seconds) {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-export function VoiceControls({ language = 'hi', onParsed, onError }) {
+export function VoiceControls({
+  language = 'hi',
+  assistantState = 'idle',
+  onParsed,
+  onError,
+}) {
   const browserSupported = isBrowserVoiceSupported();
   const livePreviewSupported = isLiveSpeechPreviewSupported();
 
@@ -29,8 +57,10 @@ export function VoiceControls({ language = 'hi', onParsed, onError }) {
   const [permissionState, setPermissionState] = useState('prompt');
   const [recordingState, setRecordingState] = useState('idle');
   const [voiceError, setVoiceError] = useState('');
-  const [transcript, setTranscript] = useState(null);
+  const [transcript, setTranscript] = useState('');
+  const [inputSource, setInputSource] = useState('typed');
   const [detectedLanguage, setDetectedLanguage] = useState(null);
+  const [speechLocale, setSpeechLocale] = useState(() => getPreferredSpeechLocale(language));
 
   const [liveFinal, setLiveFinal] = useState('');
   const [liveInterim, setLiveInterim] = useState('');
@@ -77,19 +107,82 @@ export function VoiceControls({ language = 'hi', onParsed, onError }) {
     }
   }
 
-  async function handleStartHold() {
-    if (!browserSupported || !voiceStatus?.configured || recordingState !== 'idle') {
+  function finalizeSpeechTranscript(text) {
+    const clean = String(text || '').trim();
+    if (clean) {
+      setTranscript(clean);
+      setInputSource('voice');
+      setDetectedLanguage(speechLocale);
+    }
+    setLiveFinal('');
+    setLiveInterim('');
+    liveCombinedRef.current = '';
+  }
+
+  async function handleStartListening() {
+    const useDirectSpeechOnly = IS_FIREBASE_MODE || voiceStatus?.provider === 'browser_speech';
+    const canListen = useDirectSpeechOnly ? livePreviewSupported : browserSupported;
+    if (!canListen || !voiceStatus?.configured || recordingState !== 'idle') {
       return;
     }
 
+    stopVoiceReply();
     setVoiceError('');
     setLiveFinal('');
     setLiveInterim('');
     liveCombinedRef.current = '';
     setAudioLevel(0);
     setElapsedSec(0);
-    setRecordingState('requesting');
 
+    const startElapsedTimer = () => {
+      const startMs = Date.now();
+      timerRef.current = setInterval(() => {
+        setElapsedSec(Math.floor((Date.now() - startMs) / 1000));
+      }, 250);
+    };
+
+    // On Firebase Spark (or browser-only speech mode), start SpeechRecognition synchronously
+    // inside the user gesture without opening getUserMedia/AudioContext — this avoids
+    // Android/iOS exclusive microphone locks and satisfies iOS Safari gesture rules.
+    if (useDirectSpeechOnly) {
+      let hadError = false;
+      const preview = startLiveSpeechPreview({
+        lang: speechLocale,
+        onUpdate: ({ finalText, interimText, combined }) => {
+          setLiveFinal(finalText);
+          setLiveInterim(interimText);
+          liveCombinedRef.current = combined;
+        },
+        onError: (err) => {
+          hadError = true;
+          stopTimer();
+          livePreviewRef.current = null;
+          setRecordingState('idle');
+          if (err?.code === 'not-allowed' || err?.code === 'service-not-allowed') {
+            setPermissionState('denied');
+          }
+          setVoiceError(err?.message || 'Speech recognition failed');
+        },
+        onEnd: (finalCombined) => {
+          stopTimer();
+          livePreviewRef.current = null;
+          setRecordingState('idle');
+          if (!hadError) {
+            finalizeSpeechTranscript(finalCombined || liveCombinedRef.current);
+          }
+        },
+      });
+
+      if (preview) {
+        livePreviewRef.current = preview;
+        setPermissionState('granted');
+        setRecordingState('recording');
+        startElapsedTimer();
+      }
+      return;
+    }
+
+    setRecordingState('requesting');
     try {
       const rec = await startHoldToTalkRecording({
         onLevel: (lvl) => setAudioLevel(lvl),
@@ -97,16 +190,12 @@ export function VoiceControls({ language = 'hi', onParsed, onError }) {
       recorderRef.current = rec;
       setPermissionState('granted');
       setRecordingState('recording');
+      startElapsedTimer();
 
-      const startMs = Date.now();
-      timerRef.current = setInterval(() => {
-        setElapsedSec(Math.floor((Date.now() - startMs) / 1000));
-      }, 250);
-
-      if (livePreviewSupported) {
-        const speechLang = language === 'en' ? 'en-IN' : 'hi-IN';
+      // Only run concurrent browser preview on desktop; mobile OSes lock mic exclusively.
+      if (livePreviewSupported && !isMobileBrowser()) {
         livePreviewRef.current = startLiveSpeechPreview({
-          lang: speechLang,
+          lang: speechLocale,
           onUpdate: ({ finalText, interimText, combined }) => {
             setLiveFinal(finalText);
             setLiveInterim(interimText);
@@ -124,19 +213,33 @@ export function VoiceControls({ language = 'hi', onParsed, onError }) {
     }
   }
 
-  async function handleStopHold() {
-    const rec = recorderRef.current;
-    if (!rec) return;
-    recorderRef.current = null;
+  async function handleStopListening() {
     stopTimer();
     setAudioLevel(0);
 
-    if (livePreviewRef.current) {
-      livePreviewRef.current.stop();
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+
+    if (!rec && livePreviewRef.current) {
+      const preview = livePreviewRef.current;
       livePreviewRef.current = null;
+      setRecordingState('transcribing');
+      const finalText = await preview.stop();
+      finalizeSpeechTranscript(finalText || liveCombinedRef.current);
+      setRecordingState('idle');
+      return;
     }
 
-    const capturedLiveText = liveCombinedRef.current.trim();
+    if (!rec) return;
+
+    let capturedLiveText = liveCombinedRef.current.trim();
+    if (livePreviewRef.current) {
+      const preview = livePreviewRef.current;
+      livePreviewRef.current = null;
+      const stoppedText = await preview.stop();
+      capturedLiveText = (stoppedText || capturedLiveText).trim();
+    }
+
     setRecordingState('transcribing');
     setVoiceError('');
 
@@ -145,14 +248,16 @@ export function VoiceControls({ language = 'hi', onParsed, onError }) {
       const res = await transcribeAudioBlob(wavBlob);
       const finalTranscript = (res.transcript || '').trim() || capturedLiveText;
       setTranscript(finalTranscript);
-      setDetectedLanguage(res.language || (language === 'en' ? 'en' : 'hi'));
+      setInputSource(finalTranscript ? 'voice' : 'typed');
+      setDetectedLanguage(res.language || speechLocale);
       setLiveFinal('');
       setLiveInterim('');
       liveCombinedRef.current = '';
     } catch (err) {
       if (capturedLiveText) {
         setTranscript(capturedLiveText);
-        setDetectedLanguage(language === 'en' ? 'en' : 'hi');
+        setInputSource('voice');
+        setDetectedLanguage(speechLocale);
         setVoiceError(
           `${err?.message || 'Server transcription failed'} — using live browser transcript below.`
         );
@@ -161,6 +266,14 @@ export function VoiceControls({ language = 'hi', onParsed, onError }) {
       }
     } finally {
       setRecordingState('idle');
+    }
+  }
+
+  function handleToggleListening() {
+    if (recordingState === 'recording') {
+      handleStopListening();
+    } else if (recordingState === 'idle') {
+      handleStartListening();
     }
   }
 
@@ -185,108 +298,175 @@ export function VoiceControls({ language = 'hi', onParsed, onError }) {
     setVoiceError('');
   }
 
+  const effectiveVoiceSupported =
+    IS_FIREBASE_MODE || voiceStatus?.provider === 'browser_speech'
+      ? livePreviewSupported
+      : browserSupported;
+
   const micDisabled =
-    !browserSupported ||
+    !effectiveVoiceSupported ||
     !voiceStatus?.configured ||
     recordingState === 'requesting' ||
     recordingState === 'transcribing';
 
+  const effectiveState =
+    recordingState === 'recording'
+      ? 'listening'
+      : recordingState === 'transcribing' || recordingState === 'requesting'
+        ? 'processing'
+        : voiceError
+          ? 'error'
+          : assistantState;
+
+  const stateMeta = ASSISTANT_STATE_META[effectiveState] || ASSISTANT_STATE_META.idle;
   const showLiveBox = recordingState === 'recording' || recordingState === 'transcribing';
   const hasLiveWords = Boolean(liveFinal || liveInterim);
 
   return (
-    <Card
-      aria-label="Voice Input"
-      title="Hold-to-Talk Voice Input"
-      subtitle="Press and hold to speak — words appear live as you talk, then refine before parsing."
-      actions={
-        voiceStatus ? (
-          <Badge tone={voiceStatus.configured ? 'success' : 'warning'}>
-            {voiceStatus.configured ? 'Voice Ready' : 'Voice Offline'}
-          </Badge>
-        ) : null
-      }
-    >
-      <div className="ds-stack ds-stack--sm">
-        <MicrophoneButton
-          recording={recordingState === 'recording'}
-          disabled={micDisabled}
-          onStartHold={handleStartHold}
-          onStopHold={handleStopHold}
-        />
-
-        {showLiveBox && (
-          <div
-            className={`ds-live-transcript ${recordingState === 'recording' ? 'ds-live-transcript--active' : ''}`}
-            aria-live="polite"
-            aria-label="Live Speech Transcript"
-          >
-            <div className="ds-live-header">
-              <span>
-                {recordingState === 'recording'
-                  ? `Listening live (${formatElapsed(elapsedSec)})`
-                  : 'Refining transcript with server...'}
-              </span>
-
-              {recordingState === 'recording' && (
-                <div className="ds-voice-meter" aria-hidden="true">
-                  {BAR_WEIGHTS.map((weight, idx) => {
-                    const heightPx = Math.max(4, Math.round(4 + audioLevel * 14 * weight));
-                    return (
-                      <span
-                        key={idx}
-                        className="ds-voice-bar"
-                        style={{ height: `${heightPx}px` }}
-                      />
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="ds-live-text">
-              {hasLiveWords ? (
-                <>
-                  {liveFinal && <span>{liveFinal} </span>}
-                  {liveInterim && <span className="ds-live-interim">{liveInterim}</span>}
-                </>
-              ) : (
-                <span className="ds-live-interim">
-                  {recordingState === 'recording'
-                    ? 'Speak now... words will write here in real time'
-                    : 'Finishing transcription...'}
-                </span>
-              )}
-              <span className="ds-live-cursor" aria-hidden="true" />
-            </div>
+    <>
+      <Card
+        aria-label="Voice Input"
+        title="Voice Assistant"
+        subtitle={stateMeta.text}
+        actions={
+          <div className="ds-actions">
+            <Badge tone={stateMeta.tone}>{stateMeta.label}</Badge>
+            {voiceStatus && (
+              <Badge tone={voiceStatus.configured ? 'success' : 'warning'}>
+                {voiceStatus.configured ? 'Voice Ready' : 'Voice Offline'}
+              </Badge>
+            )}
+            {isBrowserGeminiConfigured() && <Badge tone="info">Gemini Multilingual</Badge>}
           </div>
-        )}
+        }
+      >
+        <div className="ds-stack ds-stack--sm">
+          <div className="ds-row">
+            <label htmlFor="voice-locale-select" className="ds-actions ds-muted">
+              <Globe size={15} aria-hidden="true" />
+              <span>Voice Language:</span>
+            </label>
+            <select
+              id="voice-locale-select"
+              className="ds-select"
+              style={{ width: 'auto', minWidth: '185px' }}
+              value={speechLocale}
+              disabled={recordingState !== 'idle'}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSpeechLocale(next);
+                setPreferredSpeechLocale(next);
+              }}
+            >
+              <optgroup label="Indian Languages">
+                {SPEECH_LANGUAGES.filter((l) => l.group === 'indian').map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Global Languages">
+                {SPEECH_LANGUAGES.filter((l) => l.group === 'international').map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          </div>
+          {showLiveBox && (
+            <div
+              className={`ds-live-transcript ${recordingState === 'recording' ? 'ds-live-transcript--active' : ''}`}
+              aria-live="polite"
+              aria-label="Live Speech Transcript"
+            >
+              <div className="ds-live-header">
+                <span>
+                  {recordingState === 'recording'
+                    ? `Listening live (${formatElapsed(elapsedSec)})`
+                    : 'Refining transcript with server...'}
+                </span>
 
-        <RecordingState
-          voiceStatus={voiceStatus}
-          browserSupported={browserSupported}
-          permissionState={permissionState}
-          recordingState={recordingState}
-          error={voiceError}
-          onCancelRecording={handleCancelRecording}
-        />
+                {recordingState === 'recording' && (
+                  <div className="ds-voice-meter" aria-hidden="true">
+                    {BAR_WEIGHTS.map((weight, idx) => {
+                      const heightPx = Math.max(4, Math.round(4 + audioLevel * 14 * weight));
+                      return (
+                        <span
+                          key={idx}
+                          className="ds-voice-bar"
+                          style={{ height: `${heightPx}px` }}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
-        <TranscriptEditor
-          transcript={transcript}
-          detectedLanguage={detectedLanguage}
-          onChangeTranscript={setTranscript}
-          onParsed={(result, approvedText) => {
-            setTranscript(null);
-            setDetectedLanguage(null);
-            onParsed(result, approvedText);
-          }}
-          onClear={() => {
-            setTranscript(null);
-            setDetectedLanguage(null);
-          }}
-          onError={onError}
-        />
-      </div>
-    </Card>
+              <div className="ds-live-text">
+                {hasLiveWords ? (
+                  <>
+                    {liveFinal && <span>{liveFinal} </span>}
+                    {liveInterim && <span className="ds-live-interim">{liveInterim}</span>}
+                  </>
+                ) : (
+                  <span className="ds-live-interim">
+                    {recordingState === 'recording'
+                      ? 'Speak now... words will write here in real time'
+                      : 'Finishing transcription...'}
+                  </span>
+                )}
+                <span className="ds-live-cursor" aria-hidden="true" />
+              </div>
+            </div>
+          )}
+
+          <RecordingState
+            voiceStatus={voiceStatus}
+            browserSupported={effectiveVoiceSupported}
+            permissionState={permissionState}
+            recordingState={recordingState}
+            error={voiceError}
+            onCancelRecording={handleCancelRecording}
+          />
+        </div>
+      </Card>
+
+      <MicrophoneButton
+        recording={recordingState === 'recording'}
+        disabled={micDisabled}
+        onToggle={handleToggleListening}
+      />
+
+      <TranscriptEditor
+        transcript={transcript}
+        inputSource={inputSource}
+        detectedLanguage={detectedLanguage}
+        onChangeTranscript={(nextText, nextSource) => {
+          setTranscript(nextText);
+          if (nextSource) {
+            setInputSource(nextSource);
+          } else if (!nextText.trim()) {
+            setInputSource('typed');
+          }
+        }}
+        onParsed={(result, approvedText, meta) => {
+          const resolvedLocale = detectResponseLocale(approvedText, speechLocale);
+          setTranscript('');
+          setInputSource('typed');
+          setDetectedLanguage(null);
+          onParsed(result, approvedText, {
+            source: meta?.source || 'typed',
+            locale: resolvedLocale,
+          });
+        }}
+        onClear={() => {
+          setTranscript('');
+          setInputSource('typed');
+          setDetectedLanguage(null);
+        }}
+        onError={onError}
+      />
+    </>
   );
 }

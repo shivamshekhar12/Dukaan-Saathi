@@ -1,4 +1,11 @@
 import { authRequest, readCookie } from './authService.js';
+import { IS_FIREBASE_MODE } from './firebaseClient.js';
+import { devanagariToHinglish } from './languageCatalog.js';
+
+export function isMobileBrowser() {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+}
 
 export function isBrowserVoiceSupported() {
   return Boolean(
@@ -16,80 +23,160 @@ export function isLiveSpeechPreviewSupported() {
   );
 }
 
-/**
- * Starts browser-native real-time speech recognition for instant word-by-word
- * visual typing while the user holds the mic button.
- * Returns { stop(): void, abort(): void } or null if unsupported.
- */
-export function startLiveSpeechPreview({ lang = 'hi-IN', onUpdate } = {}) {
-  if (!isLiveSpeechPreviewSupported()) return null;
+function mapSpeechError(code) {
+  switch (code) {
+    case 'not-allowed':
+    case 'service-not-allowed':
+      return 'Microphone permission denied. Please allow mic access in your browser settings.';
+    case 'audio-capture':
+      return 'Microphone is unavailable or in use by another app.';
+    case 'no-speech':
+      return 'No speech detected. Tap the mic and speak clearly.';
+    case 'network':
+      return 'Voice recognition needs an internet connection on this browser.';
+    default:
+      return code ? `Voice recognition error (${code}).` : 'Voice recognition failed.';
+  }
+}
 
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+/**
+ * Starts browser-native real-time speech recognition compatible with both
+ * desktop browsers and mobile browsers (Android Chrome & iOS Safari).
+ * Rebuilds transcripts from event.results[0..N-1] to prevent Android Chrome
+ * word duplication, and waits for final results before resolving stop().
+ */
+export function startLiveSpeechPreview({
+  lang = 'hi-IN',
+  onUpdate,
+  onEnd,
+  onError,
+  SpeechRecognitionCtor,
+  mobile,
+} = {}) {
+  const SpeechRec =
+    SpeechRecognitionCtor ||
+    (typeof window !== 'undefined' &&
+      (window.SpeechRecognition || window.webkitSpeechRecognition));
+  if (!SpeechRec) return null;
+
+  const isMobile = mobile !== undefined ? Boolean(mobile) : isMobileBrowser();
   const recognition = new SpeechRec();
-  recognition.continuous = true;
+  recognition.continuous = !isMobile;
   recognition.interimResults = true;
+  recognition.maxAlternatives = 1;
   recognition.lang = lang;
 
-  let finalText = '';
-  let stopped = false;
+  let aborted = false;
+  let ended = false;
+  let stopRequested = false;
+  let lastCombined = '';
+  let resolveStop = null;
+  let stopTimer = null;
+
+  function finish() {
+    if (ended) return;
+    ended = true;
+    if (stopTimer) {
+      clearTimeout(stopTimer);
+      stopTimer = null;
+    }
+    if (resolveStop) {
+      const done = resolveStop;
+      resolveStop = null;
+      done(lastCombined);
+    } else if (!aborted) {
+      onEnd?.(lastCombined);
+    }
+  }
+
+  const shouldTransliterateHi = String(lang || '').toLowerCase().startsWith('hi');
+  const formatOutput = (s) => (shouldTransliterateHi ? devanagariToHinglish(s) : s);
 
   recognition.onresult = (event) => {
-    if (stopped) return;
-    let interimText = '';
-    for (let i = event.resultIndex; i < event.results.length; i += 1) {
-      const piece = event.results[i][0]?.transcript || '';
+    if (aborted) return;
+    const finalParts = [];
+    const interimParts = [];
+    for (let i = 0; i < event.results.length; i += 1) {
+      const piece = (event.results[i][0]?.transcript || '').trim();
+      if (!piece) continue;
       if (event.results[i].isFinal) {
-        finalText = `${finalText} ${piece}`.trim();
+        finalParts.push(piece);
       } else {
-        interimText = `${interimText} ${piece}`.trim();
+        interimParts.push(piece);
       }
     }
-    if (onUpdate) {
-      onUpdate({
-        finalText,
-        interimText,
-        combined: `${finalText} ${interimText}`.trim(),
-      });
-    }
+    const finalText = formatOutput(finalParts.join(' ').trim());
+    const interimText = formatOutput(interimParts.join(' ').trim());
+    const combined = `${finalText} ${interimText}`.trim();
+    lastCombined = combined;
+    onUpdate?.({ finalText, interimText, combined });
   };
 
-  recognition.onerror = () => {
-    // Live preview is best-effort; server WAV transcription remains authoritative.
+  recognition.onerror = (event) => {
+    if (aborted) return;
+    const code = event?.error || 'unknown';
+    if (code === 'aborted' && stopRequested) {
+      return;
+    }
+    onError?.({ code, message: mapSpeechError(code) });
+  };
+
+  recognition.onend = () => {
+    finish();
   };
 
   try {
     recognition.start();
-  } catch {
+  } catch (err) {
+    onError?.({
+      code: 'start_failed',
+      message: err?.message || 'Could not start speech recognition.',
+    });
     return null;
   }
 
   return {
     stop() {
-      if (stopped) return;
-      stopped = true;
-      try {
-        recognition.stop();
-      } catch {
-        // Ignore stop race
-      }
+      if (ended) return Promise.resolve(lastCombined);
+      stopRequested = true;
+      return new Promise((resolve) => {
+        resolveStop = resolve;
+        stopTimer = setTimeout(finish, 700);
+        try {
+          recognition.stop();
+        } catch {
+          finish();
+        }
+      });
     },
     abort() {
-      if (stopped) return;
-      stopped = true;
+      if (aborted) return;
+      aborted = true;
+      stopRequested = true;
       try {
         recognition.abort();
       } catch {
         // Ignore abort race
       }
+      finish();
     },
   };
 }
 
 export async function getVoiceStatus() {
+  if (IS_FIREBASE_MODE) {
+    return {
+      configured: isLiveSpeechPreviewSupported(),
+      provider: 'browser_speech',
+    };
+  }
   return authRequest('/api/voice/status');
 }
 
 export async function transcribeAudioBlob(blob) {
+  if (IS_FIREBASE_MODE) {
+    return { transcript: '' };
+  }
   const formData = new FormData();
   formData.append('audio', blob, 'recording.wav');
 

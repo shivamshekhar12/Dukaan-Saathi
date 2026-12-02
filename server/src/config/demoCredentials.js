@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { withTransaction } from '../database/db.js';
+import * as fsRepos from '../database/firestoreRepos.js';
 
 export function getDemoCredentials(config) {
   return {
@@ -16,6 +17,7 @@ export function getDemoCredentials(config) {
  * and default store settings. Never seeds customers or transaction data.
  */
 export function ensureDemoAccount(db, config) {
+  if (db?.isFirestore) return fsRepos.ensureDemoAccount(db.firestore, config);
   const demo = getDemoCredentials(config);
 
   const existingUser = db

@@ -1,4 +1,7 @@
 import { authRequest } from './authService.js';
+import { IS_FIREBASE_MODE } from './firebaseClient.js';
+import { parseIntelligentCommand } from './intelligentAgent.js';
+import { parseCommandLocally } from './localCommandParser.js';
 
 const ONES = [
   '',
@@ -101,8 +104,13 @@ export function parseRupeesInputToPaise(input) {
 
 export const commandService = {
   parseCommand: (text) =>
-    authRequest('/api/commands/parse', {
-      method: 'POST',
-      body: JSON.stringify({ text }),
+    parseIntelligentCommand(text, {
+      fallbackParse: (t) =>
+        IS_FIREBASE_MODE
+          ? parseCommandLocally(t)
+          : authRequest('/api/commands/parse', {
+              method: 'POST',
+              body: JSON.stringify({ text: t }),
+            }),
     }),
 };

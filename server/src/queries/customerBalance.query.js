@@ -1,3 +1,4 @@
+import * as fsRepos from '../database/firestoreRepos.js';
 import { getCustomerBalance } from '../ledger/ledgerService.js';
 import { AppError } from '../middleware/errorHandler.js';
 
@@ -6,6 +7,7 @@ import { AppError } from '../middleware/errorHandler.js';
  * Never writes to the database.
  */
 export function queryCustomerBalance(db, storeId, customerId) {
+  if (db?.isFirestore) return fsRepos.queryCustomerBalance(db.firestore, storeId, customerId);
   const customer = db
     .prepare('SELECT id, name, archived_at FROM customers WHERE id = ? AND store_id = ?')
     .get(customerId, storeId);

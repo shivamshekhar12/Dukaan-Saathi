@@ -1,40 +1,34 @@
 import React from 'react';
+import { Mic, Square } from 'lucide-react';
 
 export function MicrophoneButton({
   recording,
   disabled,
-  onStartHold,
-  onStopHold,
+  onToggle,
 }) {
   return (
-    <button
-      type="button"
-      className={`ds-mic-btn ${recording ? 'ds-mic-btn--recording' : ''}`}
-      disabled={disabled}
-      onPointerDown={() => {
-        if (!disabled && !recording) onStartHold();
-      }}
-      onPointerUp={() => {
-        if (recording) onStopHold();
-      }}
-      onPointerLeave={() => {
-        if (recording) onStopHold();
-      }}
-      onKeyDown={(e) => {
-        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat && !disabled && !recording) {
-          e.preventDefault();
-          onStartHold();
-        }
-      }}
-      onKeyUp={(e) => {
-        if ((e.key === ' ' || e.key === 'Enter') && recording) {
-          e.preventDefault();
-          onStopHold();
-        }
-      }}
-      aria-pressed={recording}
-    >
-      {recording ? 'Recording... Release to Stop' : 'Hold to Talk (Mic)'}
-    </button>
+    <div className="ds-mic-dock">
+      <button
+        type="button"
+        className={`ds-mic-fab ${recording ? 'ds-mic-fab--listening' : ''}`}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) onToggle?.();
+        }}
+        aria-pressed={recording}
+      >
+        {recording ? (
+          <>
+            <Square size={18} aria-hidden="true" />
+            <span>Listening... Tap to Stop</span>
+          </>
+        ) : (
+          <>
+            <Mic size={20} aria-hidden="true" />
+            <span>Tap to Speak</span>
+          </>
+        )}
+      </button>
+    </div>
   );
 }

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
@@ -6,8 +7,17 @@ import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 import { commandService } from '../../services/commandService.js';
 
+const SMART_QUICK_COMMANDS = [
+  'Add customer Ramesh 9876543210',
+  'Kis kis ka udhaar baaki hai?',
+  'Aaj ka hisaab batao',
+  'Undo last transaction',
+  'What can you do?',
+];
+
 export function TranscriptEditor({
-  transcript,
+  transcript = '',
+  inputSource = 'typed',
   detectedLanguage,
   onChangeTranscript,
   onParsed,
@@ -17,19 +27,19 @@ export function TranscriptEditor({
   const [parsing, setParsing] = useState(false);
   const [localError, setLocalError] = useState('');
 
-  if (transcript === null) return null;
+  const safeValue = transcript ?? '';
 
-  async function handleParseTranscript(e) {
-    e.preventDefault();
-    const trimmed = transcript.trim();
+  async function runParse(textToParse, sourceOverride) {
+    const trimmed = String(textToParse || '').trim();
     if (!trimmed || parsing) return;
+    const effectiveSource = sourceOverride || inputSource || 'typed';
     setParsing(true);
     setLocalError('');
     try {
       const result = await commandService.parseCommand(trimmed);
-      onParsed(result, trimmed);
+      onParsed(result, trimmed, { source: effectiveSource });
     } catch (err) {
-      const msg = err?.message || 'Failed to parse transcript';
+      const msg = err?.message || 'Failed to parse command';
       setLocalError(msg);
       onError(err);
     } finally {
@@ -37,23 +47,38 @@ export function TranscriptEditor({
     }
   }
 
+  async function handleParseTranscript(e) {
+    e.preventDefault();
+    await runParse(safeValue);
+  }
+
   return (
     <Card
       as="form"
-      tone="subtle"
+      tone="primary"
       onSubmit={handleParseTranscript}
       aria-label="Transcript Editor"
-      title="Edit Transcript Before Parsing"
+      title="Command Box (Speak or Type)"
+      subtitle="Speak using Hold to Speak above, or type/edit your command here and press Enter."
       actions={detectedLanguage ? <Badge tone="info">Language: {detectedLanguage}</Badge> : null}
     >
       <div className="ds-stack ds-stack--sm">
-        <FormField id="voice-transcript-input" label="Transcript">
+        <FormField id="voice-transcript-input" label="Command / Transcript">
           <textarea
             id="voice-transcript-input"
             className="ds-textarea"
-            value={transcript}
-            onChange={(e) => onChangeTranscript(e.target.value)}
-            placeholder="Review or edit transcript before sending to parser..."
+            value={safeValue}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              onChangeTranscript(nextVal, safeValue === '' ? 'typed' : undefined);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                runParse(safeValue);
+              }
+            }}
+            placeholder="Type or speak e.g. Ramesh ko 500 udhaar, Add customer Suresh 9876543210, or press Enter to run..."
             disabled={parsing}
           />
         </FormField>
@@ -65,17 +90,38 @@ export function TranscriptEditor({
             type="submit"
             variant="primary"
             loading={parsing}
-            disabled={!transcript.trim()}
+            disabled={!safeValue.trim()}
           >
-            {parsing ? 'Parsing...' : 'Parse Transcript'}
+            {parsing ? 'Understanding...' : 'Run Command'}
           </Button>
           <Button
             variant="secondary"
             onClick={onClear}
-            disabled={parsing}
+            disabled={parsing || !safeValue}
           >
             Clear
           </Button>
+        </div>
+
+        <div className="ds-stack ds-stack--sm">
+          <span className="ds-field-label">Suggested commands:</span>
+          <div className="ds-chip-group" role="group" aria-label="Suggested Commands">
+            {SMART_QUICK_COMMANDS.map((cmd) => (
+              <button
+                key={cmd}
+                type="button"
+                className="ds-chip"
+                disabled={parsing}
+                onClick={() => {
+                  onChangeTranscript(cmd, 'typed');
+                  runParse(cmd, 'typed');
+                }}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>{cmd}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </Card>

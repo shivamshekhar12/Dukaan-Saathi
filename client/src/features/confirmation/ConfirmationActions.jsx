@@ -1,4 +1,5 @@
 import React from 'react';
+import { Check, Pencil, X } from 'lucide-react';
 import { Button } from '../../components/Button.jsx';
 
 export function ConfirmationActions({
@@ -17,21 +18,24 @@ export function ConfirmationActions({
         loading={submitting}
         disabled={confirmDisabled}
       >
-        {submitting ? 'Saving...' : 'Confirm'}
+        <Check size={18} aria-hidden="true" />
+        <span>{submitting ? 'Saving...' : 'Confirm & Save'}</span>
       </Button>
       <Button
         variant="secondary"
         onClick={onEdit}
         disabled={submitting}
       >
-        Edit
+        <Pencil size={16} aria-hidden="true" />
+        <span>Edit</span>
       </Button>
       <Button
         variant="ghost"
         onClick={onCancel}
         disabled={submitting}
       >
-        Cancel
+        <X size={16} aria-hidden="true" />
+        <span>Cancel</span>
       </Button>
     </div>
   );

@@ -23,7 +23,7 @@ function buildClarification({ intent = 'transaction', field, question, candidate
  * Never writes to customers or transactions tables.
  */
 export async function parseStoreCommand({ db, storeId, text, geminiClient }) {
-  const { customers: activeCustomers } = listCustomers(db, storeId, {
+  const { customers: activeCustomers } = await listCustomers(db, storeId, {
     includeArchived: false,
     limit: 100,
     offset: 0,

@@ -18,9 +18,9 @@ const CustomerBalanceQuerySchema = z.preprocess(
 export function createQueriesRoutes({ db }) {
   const router = Router();
 
-  router.get('/customer-balance', validateQuery(CustomerBalanceQuerySchema), (req, res, next) => {
+  router.get('/customer-balance', validateQuery(CustomerBalanceQuerySchema), async (req, res, next) => {
     try {
-      const result = queryCustomerBalance(db, req.storeId, req.validatedQuery.customer_id);
+      const result = await queryCustomerBalance(db, req.storeId, req.validatedQuery.customer_id);
       return res.json(result);
     } catch (err) {
       return next(err);

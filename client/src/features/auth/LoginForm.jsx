@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { Button } from '../../components/Button.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
@@ -7,6 +8,7 @@ import { authService } from '../../services/authService.js';
 export function LoginForm({ googleEnabled, onLoggedIn }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [googleNotice, setGoogleNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -46,6 +48,11 @@ export function LoginForm({ googleEnabled, onLoggedIn }) {
 
   return (
     <section className="ds-stack" aria-label="Sign In">
+      <div>
+        <h2 className="ds-card-title">Welcome back</h2>
+        <p className="ds-card-subtitle">Sign in to manage your store khata and daily hisaab.</p>
+      </div>
+
       <form className="ds-stack" onSubmit={handleSubmit}>
         <FormField id="auth-email" label="Email">
           <input
@@ -62,16 +69,28 @@ export function LoginForm({ googleEnabled, onLoggedIn }) {
         </FormField>
 
         <FormField id="auth-password" label="Password">
-          <input
-            id="auth-password"
-            type="password"
-            className="ds-input"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            disabled={busy}
-            required
-          />
+          <div className="ds-password-wrap">
+            <input
+              id="auth-password"
+              type={showPassword ? 'text' : 'password'}
+              className="ds-input ds-input--with-icon"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              disabled={busy}
+              required
+            />
+            <button
+              type="button"
+              className="ds-password-toggle"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-pressed={showPassword}
+              disabled={busy}
+            >
+              {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+            </button>
+          </div>
         </FormField>
 
         {error && <StateBanner kind="error" message={error} />}
@@ -84,18 +103,39 @@ export function LoginForm({ googleEnabled, onLoggedIn }) {
           loading={submitting}
           disabled={guestSubmitting}
         >
-          {submitting ? 'Signing in...' : 'Sign in'}
+          {submitting ? 'Signing in...' : 'Login'}
         </Button>
       </form>
 
       <div className="ds-stack ds-stack--sm" aria-label="Alternative Sign In Options">
         {googleEnabled ? (
-          <a
-            href={authService.getGoogleAuthUrl()}
-            className="ds-btn ds-btn--secondary ds-btn--lg ds-btn--full"
-          >
-            Continue with Google
-          </a>
+          authService.isFirebaseMode ? (
+            <Button
+              variant="secondary"
+              size="lg"
+              fullWidth
+              disabled={busy}
+              onClick={async () => {
+                setError('');
+                setGoogleNotice('');
+                try {
+                  const res = await authService.loginWithGoogle();
+                  if (res) onLoggedIn(res);
+                } catch (err) {
+                  setError(err?.message || 'Google sign-in failed');
+                }
+              }}
+            >
+              Continue with Google
+            </Button>
+          ) : (
+            <a
+              href={authService.getGoogleAuthUrl()}
+              className="ds-btn ds-btn--secondary ds-btn--lg ds-btn--full"
+            >
+              Continue with Google
+            </a>
+          )
         ) : (
           <Button
             variant="secondary"
@@ -115,7 +155,7 @@ export function LoginForm({ googleEnabled, onLoggedIn }) {
         {googleNotice && <StateBanner kind="warning" message={googleNotice} />}
 
         <Button
-          variant="secondary"
+          variant="ghost"
           size="lg"
           fullWidth
           loading={guestSubmitting}

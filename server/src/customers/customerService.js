@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import * as fsRepos from '../database/firestoreRepos.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export function normalizeCustomerName(name) {
@@ -18,6 +19,7 @@ const CUSTOMER_BALANCE_SQL = `
 `;
 
 export function createCustomer(db, storeId, { name, phone = null }) {
+  if (db?.isFirestore) return fsRepos.createCustomer(db.firestore, storeId, { name, phone });
   const trimmedName = name.trim();
   const normalizedName = normalizeCustomerName(trimmedName);
   const cleanedPhone = phone?.trim() || null;
@@ -53,6 +55,15 @@ export function listCustomers(
   storeId,
   { search = '', includeArchived = false, page = undefined, limit = 50, offset = 0 } = {}
 ) {
+  if (db?.isFirestore) {
+    return fsRepos.listCustomers(db.firestore, storeId, {
+      search,
+      includeArchived,
+      page,
+      limit,
+      offset,
+    });
+  }
   const effectiveOffset = page !== undefined ? (page - 1) * limit : offset;
   const effectivePage = page !== undefined ? page : Math.floor(offset / limit) + 1;
 
@@ -89,7 +100,8 @@ export function listCustomers(
         c.archived_at,
         c.created_at,
         c.updated_at,
-        ${CUSTOMER_BALANCE_SQL} AS balance_paise
+        ${CUSTOMER_BALANCE_SQL} AS balance_paise,
+        MAX(t.occurred_at) AS last_transaction_at
       FROM customers c
       LEFT JOIN transactions t ON t.customer_id = c.id AND t.store_id = c.store_id
       WHERE ${whereClause}
@@ -112,6 +124,7 @@ export function listCustomers(
 }
 
 export function getCustomerById(db, storeId, customerId) {
+  if (db?.isFirestore) return fsRepos.getCustomerById(db.firestore, storeId, customerId);
   const row = db
     .prepare(
       `SELECT
@@ -123,7 +136,8 @@ export function getCustomerById(db, storeId, customerId) {
         c.archived_at,
         c.created_at,
         c.updated_at,
-        ${CUSTOMER_BALANCE_SQL} AS balance_paise
+        ${CUSTOMER_BALANCE_SQL} AS balance_paise,
+        MAX(t.occurred_at) AS last_transaction_at
       FROM customers c
       LEFT JOIN transactions t ON t.customer_id = c.id AND t.store_id = c.store_id
       WHERE c.store_id = ? AND c.id = ?
@@ -139,6 +153,9 @@ export function getCustomerById(db, storeId, customerId) {
 }
 
 export function updateCustomer(db, storeId, customerId, { name, phone }) {
+  if (db?.isFirestore) {
+    return fsRepos.updateCustomer(db.firestore, storeId, customerId, { name, phone });
+  }
   const current = getCustomerById(db, storeId, customerId);
 
   const nextName = name !== undefined ? name.trim() : current.name;
@@ -172,6 +189,7 @@ export function updateCustomer(db, storeId, customerId, { name, phone }) {
 }
 
 export function archiveCustomer(db, storeId, customerId) {
+  if (db?.isFirestore) return fsRepos.archiveCustomer(db.firestore, storeId, customerId);
   const current = getCustomerById(db, storeId, customerId);
   if (current.archivedAt) {
     return current;
@@ -190,6 +208,7 @@ export function archiveCustomer(db, storeId, customerId) {
  * Rejects restoration with 409 if another active customer already uses the same normalized name.
  */
 export function restoreCustomer(db, storeId, customerId) {
+  if (db?.isFirestore) return fsRepos.restoreCustomer(db.firestore, storeId, customerId);
   const current = getCustomerById(db, storeId, customerId);
   if (!current.archivedAt) {
     return current;
@@ -228,5 +247,6 @@ function mapCustomerRow(row) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     balancePaise: Number(row.balance_paise || 0),
+    lastTransactionAt: row.last_transaction_at || null,
   };
 }

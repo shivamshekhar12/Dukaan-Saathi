@@ -1,18 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button } from '../../components/Button.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 
 export function CustomerForm({
   initialCustomer = null,
+  prefill = null,
   submitLabel = 'Save Customer',
   onSubmit,
   onCancel = null,
 }) {
-  const [name, setName] = useState(initialCustomer?.name || '');
-  const [phone, setPhone] = useState(initialCustomer?.phone || '');
+  const [name, setName] = useState(initialCustomer?.name || prefill?.name || '');
+  const [phone, setPhone] = useState(initialCustomer?.phone || prefill?.phone || '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!initialCustomer && prefill) {
+      setName(prefill.name || '');
+      setPhone(prefill.phone || '');
+      setError('');
+    }
+  }, [prefill, initialCustomer]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -42,6 +51,13 @@ export function CustomerForm({
 
   return (
     <form className="ds-stack ds-stack--sm" onSubmit={handleSubmit}>
+      {prefill && (
+        <StateBanner
+          kind="success"
+          message="Contact loaded! Review the name and phone number below before saving."
+        />
+      )}
+
       <div className="ds-grid-2">
         <FormField id="customer-name" label="Customer Name *">
           <input

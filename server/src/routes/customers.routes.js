@@ -20,19 +20,19 @@ import { ListTransactionsQuerySchema } from '../validators/transaction.schema.js
 export function createCustomersRoutes({ db }) {
   const router = Router();
 
-  router.post('/', requireCsrf, validateBody(CreateCustomerSchema), (req, res, next) => {
+  router.post('/', requireCsrf, validateBody(CreateCustomerSchema), async (req, res, next) => {
     try {
-      const customer = createCustomer(db, req.storeId, req.validatedBody);
+      const customer = await createCustomer(db, req.storeId, req.validatedBody);
       return res.status(201).json({ customer });
     } catch (err) {
       return next(err);
     }
   });
 
-  router.get('/', validateQuery(ListCustomersQuerySchema), (req, res, next) => {
+  router.get('/', validateQuery(ListCustomersQuerySchema), async (req, res, next) => {
     try {
       const { search, includeArchived, page, limit, offset } = req.validatedQuery;
-      const result = listCustomers(db, req.storeId, {
+      const result = await listCustomers(db, req.storeId, {
         search: search || '',
         includeArchived: includeArchived === 'true',
         page,
@@ -45,36 +45,36 @@ export function createCustomersRoutes({ db }) {
     }
   });
 
-  router.get('/:id', (req, res, next) => {
+  router.get('/:id', async (req, res, next) => {
     try {
-      const customer = getCustomerById(db, req.storeId, req.params.id);
+      const customer = await getCustomerById(db, req.storeId, req.params.id);
       return res.json({ customer });
     } catch (err) {
       return next(err);
     }
   });
 
-  router.patch('/:id', requireCsrf, validateBody(UpdateCustomerSchema), (req, res, next) => {
+  router.patch('/:id', requireCsrf, validateBody(UpdateCustomerSchema), async (req, res, next) => {
     try {
-      const customer = updateCustomer(db, req.storeId, req.params.id, req.validatedBody);
+      const customer = await updateCustomer(db, req.storeId, req.params.id, req.validatedBody);
       return res.json({ customer });
     } catch (err) {
       return next(err);
     }
   });
 
-  router.post('/:id/archive', requireCsrf, (req, res, next) => {
+  router.post('/:id/archive', requireCsrf, async (req, res, next) => {
     try {
-      const customer = archiveCustomer(db, req.storeId, req.params.id);
+      const customer = await archiveCustomer(db, req.storeId, req.params.id);
       return res.json({ customer });
     } catch (err) {
       return next(err);
     }
   });
 
-  router.post('/:id/restore', requireCsrf, (req, res, next) => {
+  router.post('/:id/restore', requireCsrf, async (req, res, next) => {
     try {
-      const customer = restoreCustomer(db, req.storeId, req.params.id);
+      const customer = await restoreCustomer(db, req.storeId, req.params.id);
       return res.json({ customer });
     } catch (err) {
       return next(err);
@@ -84,9 +84,9 @@ export function createCustomersRoutes({ db }) {
   router.get(
     '/:id/transactions',
     validateQuery(ListTransactionsQuerySchema),
-    (req, res, next) => {
+    async (req, res, next) => {
       try {
-        const result = listTransactions(db, req.storeId, {
+        const result = await listTransactions(db, req.storeId, {
           ...req.validatedQuery,
           customerId: req.params.id,
         });
@@ -97,9 +97,9 @@ export function createCustomersRoutes({ db }) {
     }
   );
 
-  router.get('/:id/balance', (req, res, next) => {
+  router.get('/:id/balance', async (req, res, next) => {
     try {
-      const balance = getCustomerBalance(db, req.storeId, req.params.id);
+      const balance = await getCustomerBalance(db, req.storeId, req.params.id);
       return res.json(balance);
     } catch (err) {
       return next(err);

@@ -8,20 +8,25 @@ import {
   formatPaiseToRupees,
   parseRupeesInputToPaise,
 } from '../../services/commandService.js';
+import {
+  buildOccurredAtFromDateInput,
+  formatIsoToIstDate,
+  getTodayIstDate,
+} from '../../services/dashboardService.js';
 
 const TYPE_LABELS = {
-  credit: 'Credit (Udhaar)',
-  repayment: 'Repayment (Wapas / Jama)',
+  credit: 'Credit Sale (Udhaar)',
+  repayment: 'Repayment Received',
   sale: 'Sale',
-  expense: 'Expense',
-  purchase: 'Purchase',
+  expense: 'Business Expense',
+  purchase: 'Stock Purchase',
 };
 
 const TYPE_TONES = {
-  credit: 'warning',
+  credit: 'error',
   repayment: 'success',
   sale: 'info',
-  expense: 'error',
+  expense: 'warning',
   purchase: 'neutral',
 };
 
@@ -31,6 +36,7 @@ export function TransactionPreview({
   isEditing,
   onSaveEdit,
   onCancelEdit,
+  autoFilledFields = {},
 }) {
   const [type, setType] = useState(draft.type);
   const [customerId, setCustomerId] = useState(draft.customer_id || '');
@@ -38,10 +44,15 @@ export function TransactionPreview({
     String((draft.amount_paise || 0) / 100)
   );
   const [description, setDescription] = useState(draft.description || '');
+  const [paymentMethod, setPaymentMethod] = useState(draft.payment_method || 'cash');
+  const [dateInput, setDateInput] = useState(
+    draft.occurred_at ? formatIsoToIstDate(draft.occurred_at) : getTodayIstDate()
+  );
   const [editError, setEditError] = useState('');
 
   const matchedCustomer = customers.find((c) => c.id === draft.customer_id) || null;
   const needsCustomer = type === 'credit' || type === 'repayment';
+  const supportsPaymentMethod = type === 'sale' || type === 'repayment' || type === 'expense' || type === 'purchase';
 
   function handleSaveLocalEdit(e) {
     e.preventDefault();
@@ -51,7 +62,7 @@ export function TransactionPreview({
       setEditError('Enter a valid positive rupee amount (max 2 decimal places).');
       return;
     }
-    if (needsCustomer && !customerId) {
+    if (needsCustomer && !customerId && !draft.new_customer_name) {
       setEditError('Please select a customer for credit or repayment.');
       return;
     }
@@ -59,16 +70,19 @@ export function TransactionPreview({
     onSaveEdit({
       ...draft,
       type,
-      customer_id: needsCustomer ? customerId : null,
+      customer_id: needsCustomer ? customerId || null : null,
+      new_customer_name: needsCustomer && !customerId ? draft.new_customer_name || null : null,
       amount_paise: parsedPaise,
       description: description.trim() || null,
+      payment_method: supportsPaymentMethod ? paymentMethod : null,
+      occurred_at: buildOccurredAtFromDateInput(dateInput),
     });
   }
 
   if (isEditing) {
     return (
       <form className="ds-stack" onSubmit={handleSaveLocalEdit} aria-label="Edit Transaction Preview">
-        <h3 className="ds-card-title">Edit Draft (Not saved yet)</h3>
+        <h3 className="ds-card-title">Edit Transaction Details</h3>
 
         <FormField id="edit-txn-type" label="Transaction Type">
           <select
@@ -103,25 +117,52 @@ export function TransactionPreview({
           </FormField>
         )}
 
-        <FormField id="edit-txn-amount" label="Amount (₹)">
-          <input
-            id="edit-txn-amount"
-            type="text"
-            className="ds-input"
-            inputMode="decimal"
-            value={amountInput}
-            onChange={(e) => setAmountInput(e.target.value)}
-            required
-          />
-        </FormField>
+        <div className="ds-grid-2">
+          <FormField id="edit-txn-amount" label="Amount (₹)">
+            <input
+              id="edit-txn-amount"
+              type="text"
+              className="ds-input"
+              inputMode="decimal"
+              value={amountInput}
+              onChange={(e) => setAmountInput(e.target.value)}
+              required
+            />
+          </FormField>
 
-        <FormField id="edit-txn-desc" label="Description">
+          <FormField id="edit-txn-date" label="Date">
+            <input
+              id="edit-txn-date"
+              type="date"
+              className="ds-input"
+              value={dateInput}
+              onChange={(e) => setDateInput(e.target.value)}
+            />
+          </FormField>
+        </div>
+
+        {supportsPaymentMethod && (
+          <FormField id="edit-txn-pm" label="Payment Method">
+            <select
+              id="edit-txn-pm"
+              className="ds-select"
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value)}
+            >
+              <option value="cash">Cash</option>
+              <option value="upi">UPI</option>
+            </select>
+          </FormField>
+        )}
+
+        <FormField id="edit-txn-desc" label="Item / Description">
           <input
             id="edit-txn-desc"
             type="text"
             className="ds-input"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
+            placeholder="e.g. Kirana ka samaan"
           />
         </FormField>
 
@@ -141,8 +182,13 @@ export function TransactionPreview({
 
   const requiresCustomer = draft.type === 'credit' || draft.type === 'repayment';
   const customerLabel = requiresCustomer
-    ? matchedCustomer?.name || draft.customer_id || 'Unknown customer'
+    ? matchedCustomer?.name ||
+      draft.new_customer_name ||
+      draft.customer_name ||
+      draft.customer_id ||
+      'Unknown customer'
     : 'Store-level (No customer)';
+  const displayDate = draft.occurred_at ? formatIsoToIstDate(draft.occurred_at) : getTodayIstDate();
 
   return (
     <div className="ds-stack ds-stack--sm" aria-label="Transaction Preview">
@@ -166,13 +212,22 @@ export function TransactionPreview({
         <dt>Amount (Words)</dt>
         <dd>{amountPaiseToWords(draft.amount_paise)}</dd>
 
-        <dt>Description</dt>
-        <dd>{draft.description || '—'}</dd>
+        <dt>Item / Description</dt>
+        <dd className="ds-actions">
+          <span>{draft.description || 'General Items'}</span>
+          {autoFilledFields.description && <Badge tone="info">Auto-filled (editable)</Badge>}
+        </dd>
 
-        {draft.occurred_at && (
+        <dt>Date</dt>
+        <dd className="ds-actions">
+          <span>{displayDate}</span>
+          {autoFilledFields.date && <Badge tone="info">Today (editable)</Badge>}
+        </dd>
+
+        {draft.payment_method && (
           <>
-            <dt>Date</dt>
-            <dd>{draft.occurred_at}</dd>
+            <dt>Payment Method</dt>
+            <dd>{draft.payment_method.toUpperCase()}</dd>
           </>
         )}
       </dl>

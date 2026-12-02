@@ -1,0 +1,241 @@
+rules_version = '2';
+
+// ============================================================================
+// Assumed Data Model — Dukaan Saathi (Serverless Firebase Spark Architecture)
+// ============================================================================
+//
+// Multi-tenant isolation is enforced via `owner_uid == request.auth.uid` on
+// every document across all collections.
+//
+// Collection: stores/{storeId}
+// Fields:
+//   - id         : string (optional, <= 128 chars)
+//   - owner_uid  : string (required, == request.auth.uid, immutable)
+//   - name       : string (required, 1..120 chars)
+//   - created_at : timestamp | string <= 64 chars (optional, immutable if set)
+//   - updated_at : timestamp | string <= 64 chars (optional)
+//
+// Collection: settings/{storeId}
+// Fields:
+//   - id            : string (optional, <= 128 chars)
+//   - owner_uid     : string (required, == request.auth.uid, immutable)
+//   - store_id      : string (required, == storeId, immutable)
+//   - language      : string (required, in ['en', 'hi', 'hinglish'])
+//   - voice_enabled : int (required, in [0, 1])
+//   - created_at    : timestamp | string <= 64 chars (optional, immutable if set)
+//   - updated_at    : timestamp | string <= 64 chars (optional)
+//
+// Collection: customers/{customerId}
+// Fields:
+//   - id              : string (optional, <= 128 chars)
+//   - owner_uid       : string (required, == request.auth.uid, immutable)
+//   - store_id        : string (required, 1..128 chars, immutable)
+//   - name            : string (required, 1..120 chars)
+//   - normalized_name : string (optional, 1..120 chars)
+//   - phone           : string | null (optional, <= 30 chars)
+//   - archived_at     : timestamp | string <= 64 chars | null (optional)
+//   - created_at      : timestamp | string <= 64 chars (optional, immutable if set)
+//   - updated_at      : timestamp | string <= 64 chars (optional)
+//
+// Collection: transactions/{transactionId} (IMMUTABLE LEDGER)
+// Fields:
+//   - id              : string (optional, <= 128 chars)
+//   - owner_uid       : string (required, == request.auth.uid)
+//   - store_id        : string (required, 1..128 chars)
+//   - customer_id     : string | null (optional, <= 128 chars)
+//   - customer_name   : string | null (optional, <= 120 chars)
+//   - type            : string (required, in ['sale', 'credit', 'repayment', 'expense', 'purchase'])
+//   - amount_paise    : int (required, > 0 && <= 100000000)
+//   - description     : string | null (optional, <= 500 chars)
+//   - occurred_at     : timestamp | string <= 64 chars (optional)
+//   - created_at      : timestamp | string <= 64 chars (optional)
+//   - reverses_id     : string | null (optional, <= 128 chars)
+//   - idempotency_key : string | null (optional, <= 128 chars)
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================================
+    // Helper Functions
+    // ========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.owner_uid == request.auth.uid;
+    }
+
+    function uidUnchanged() {
+      return request.resource.data.owner_uid is string &&
+        request.resource.data.owner_uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return request.resource.data.owner_uid == resource.data.owner_uid;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function validStringLength(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalNullableString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalTimestampOrString(data, field) {
+      return !(field in data) ||
+        data[field] is timestamp ||
+        (data[field] is string && data[field].size() > 0 && data[field].size() <= 64);
+    }
+
+    function isOptionalNullableTimestampOrString(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp ||
+        (data[field] is string && data[field].size() > 0 && data[field].size() <= 64);
+    }
+
+    function isImmutableIfSet(field) {
+      return !(field in resource.data) ||
+        (field in request.resource.data && request.resource.data[field] == resource.data[field]);
+    }
+
+    // ========================================================================
+    // Domain Validators
+    // ========================================================================
+
+    function isValidStore(data) {
+      return hasOnlyAllowedFields(['id', 'owner_uid', 'name', 'created_at', 'updated_at']) &&
+        hasRequiredFields(['owner_uid', 'name']) &&
+        validStringLength(data.owner_uid, 1, 128) &&
+        validStringLength(data.name, 1, 120) &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isOptionalTimestampOrString(data, 'created_at') &&
+        isOptionalTimestampOrString(data, 'updated_at');
+    }
+
+    function isValidSettings(data, storeId) {
+      return hasOnlyAllowedFields([
+          'id', 'owner_uid', 'store_id', 'language', 'voice_enabled', 'created_at', 'updated_at'
+        ]) &&
+        hasRequiredFields(['owner_uid', 'store_id', 'language', 'voice_enabled']) &&
+        validStringLength(data.owner_uid, 1, 128) &&
+        data.store_id is string &&
+        data.store_id == storeId &&
+        data.language in ['en', 'hi', 'hinglish'] &&
+        data.voice_enabled in [0, 1] &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isOptionalTimestampOrString(data, 'created_at') &&
+        isOptionalTimestampOrString(data, 'updated_at');
+    }
+
+    function isValidCustomer(data) {
+      return hasOnlyAllowedFields([
+          'id', 'owner_uid', 'store_id', 'name', 'normalized_name',
+          'phone', 'archived_at', 'created_at', 'updated_at'
+        ]) &&
+        hasRequiredFields(['owner_uid', 'store_id', 'name']) &&
+        validStringLength(data.owner_uid, 1, 128) &&
+        validStringLength(data.store_id, 1, 128) &&
+        validStringLength(data.name, 1, 120) &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isOptionalNullableString(data, 'normalized_name', 120) &&
+        isOptionalNullableString(data, 'phone', 30) &&
+        isOptionalNullableTimestampOrString(data, 'archived_at') &&
+        isOptionalTimestampOrString(data, 'created_at') &&
+        isOptionalTimestampOrString(data, 'updated_at');
+    }
+
+    function isValidTransaction(data) {
+      return hasOnlyAllowedFields([
+          'id', 'owner_uid', 'store_id', 'customer_id', 'customer_name',
+          'type', 'amount_paise', 'description', 'occurred_at', 'created_at',
+          'reverses_id', 'idempotency_key'
+        ]) &&
+        hasRequiredFields(['owner_uid', 'store_id', 'type', 'amount_paise']) &&
+        validStringLength(data.owner_uid, 1, 128) &&
+        validStringLength(data.store_id, 1, 128) &&
+        data.type in ['sale', 'credit', 'repayment', 'expense', 'purchase'] &&
+        data.amount_paise is int &&
+        data.amount_paise > 0 &&
+        data.amount_paise <= 100000000 &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isOptionalNullableString(data, 'customer_id', 128) &&
+        isOptionalNullableString(data, 'customer_name', 120) &&
+        isOptionalNullableString(data, 'description', 500) &&
+        isOptionalTimestampOrString(data, 'occurred_at') &&
+        isOptionalTimestampOrString(data, 'created_at') &&
+        isOptionalNullableString(data, 'reverses_id', 128) &&
+        isOptionalNullableString(data, 'idempotency_key', 128);
+    }
+
+    // ========================================================================
+    // Collection Rules
+    // ========================================================================
+
+    match /stores/{storeId} {
+      allow read: if isDocOwner();
+      allow create: if isAuthenticated() &&
+        uidUnchanged() &&
+        isValidStore(request.resource.data);
+      allow update: if isDocOwner() &&
+        uidNotModified() &&
+        isImmutableIfSet('created_at') &&
+        isValidStore(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /settings/{storeId} {
+      allow read: if isDocOwner();
+      allow create: if isAuthenticated() &&
+        uidUnchanged() &&
+        isValidSettings(request.resource.data, storeId);
+      allow update: if isDocOwner() &&
+        uidNotModified() &&
+        request.resource.data.store_id == resource.data.store_id &&
+        isImmutableIfSet('created_at') &&
+        isValidSettings(request.resource.data, storeId);
+      allow delete: if false;
+    }
+
+    match /customers/{customerId} {
+      allow read: if isDocOwner();
+      allow create: if isAuthenticated() &&
+        uidUnchanged() &&
+        isValidCustomer(request.resource.data);
+      allow update: if isDocOwner() &&
+        uidNotModified() &&
+        request.resource.data.store_id == resource.data.store_id &&
+        isImmutableIfSet('created_at') &&
+        isValidCustomer(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isDocOwner();
+      allow create: if isAuthenticated() &&
+        uidUnchanged() &&
+        isValidTransaction(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Default Deny: Explicitly deny all reads and writes on any unmatched paths
+    // or nested subcollections.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

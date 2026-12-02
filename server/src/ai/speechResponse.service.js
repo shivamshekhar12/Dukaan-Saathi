@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import * as fsRepos from '../database/firestoreRepos.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export const ALLOWED_SPEECH_LANGUAGES = ['en', 'hi', 'hinglish'];
@@ -13,6 +14,7 @@ export function createSynthesizeSpeechSchema(maxLength = 500) {
 export const SynthesizeSpeechSchema = createSynthesizeSpeechSchema(500);
 
 function getStoreSettingsRow(db, storeId) {
+  if (db?.isFirestore) return fsRepos.getStoreSettingsRow(db.firestore, storeId);
   return db
     .prepare('SELECT id, store_id, language, voice_enabled FROM settings WHERE store_id = ?')
     .get(storeId);
@@ -21,8 +23,8 @@ function getStoreSettingsRow(db, storeId) {
 /**
  * Reads store-scoped speech configuration and voice preference without leaking keys.
  */
-export function getStoreSpeechStatus({ db, storeId, ttsClient, config }) {
-  const settings = getStoreSettingsRow(db, storeId);
+export async function getStoreSpeechStatus({ db, storeId, ttsClient, config }) {
+  const settings = await getStoreSettingsRow(db, storeId);
   return {
     configured: Boolean(ttsClient?.isConfigured()),
     voiceEnabled: settings ? settings.voice_enabled === 1 : false,
@@ -36,7 +38,7 @@ export function getStoreSpeechStatus({ db, storeId, ttsClient, config }) {
  * is enabled. Never writes to ledger or customer tables.
  */
 export async function synthesizeStoreSpeech({ db, storeId, text, language, ttsClient }) {
-  const settings = getStoreSettingsRow(db, storeId);
+  const settings = await getStoreSettingsRow(db, storeId);
   if (!settings || settings.voice_enabled !== 1) {
     throw new AppError(
       403,

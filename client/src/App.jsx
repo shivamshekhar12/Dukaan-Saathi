@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Plus, RotateCcw } from 'lucide-react';
+import { Button } from './components/Button.jsx';
 import { StateBanner } from './components/StateBanner.jsx';
 import { LoginForm } from './features/auth/LoginForm.jsx';
-import { CommandInput } from './features/commands/CommandInput.jsx';
 import { CommandResult } from './features/commands/CommandResult.jsx';
+import { ManualTransactionModal } from './features/commands/ManualTransactionModal.jsx';
 import { DashboardView } from './features/dashboard/DashboardView.jsx';
 import { SettingsView } from './features/settings/SettingsView.jsx';
 import { AudioPlaybackControls } from './features/speech/AudioPlaybackControls.jsx';
@@ -12,9 +14,17 @@ import { AuthLayout } from './layouts/AuthLayout.jsx';
 import { CustomerProfilePage } from './pages/CustomerProfilePage.jsx';
 import { CustomersPage } from './pages/CustomersPage.jsx';
 import { authService } from './services/authService.js';
-import { formatPaiseToRupees } from './services/commandService.js';
+import { commandService, formatPaiseToRupees } from './services/commandService.js';
 import { getSpeechStatus } from './services/speechService.js';
-import { transactionService } from './services/transactionService.js';
+import {
+  formatVoiceReply,
+  speakVoiceReply,
+  stopVoiceReply,
+} from './services/voiceResponder.js';
+import {
+  generateIdempotencyKey,
+  transactionService,
+} from './services/transactionService.js';
 
 export function App() {
   const [health, setHealth] = useState({ state: 'checking', message: 'Checking API...' });
@@ -34,8 +44,12 @@ export function App() {
   const [speechStatus, setSpeechStatus] = useState(null);
   const [parseResult, setParseResult] = useState(null);
   const [rawText, setRawText] = useState('');
+  const [lastCommandMeta, setLastCommandMeta] = useState({ source: 'typed', locale: 'hi-IN' });
+  const [isVoiceReplying, setIsVoiceReplying] = useState(false);
   const [commandError, setCommandError] = useState('');
   const [savedNotice, setSavedNotice] = useState(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [undoing, setUndoing] = useState(false);
 
   const loadWorkspaceData = useCallback(() => {
     transactionService
@@ -50,26 +64,30 @@ export function App() {
   useEffect(() => {
     let active = true;
 
-    fetch('/api/health')
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((data) => {
-        if (!active) return;
-        if (data?.status === 'ok') {
-          setHealth({ state: 'ok', message: 'API connected (status: ok)' });
-        } else {
-          setHealth({ state: 'error', message: 'Unexpected API health response' });
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setHealth({
-          state: 'error',
-          message: `API unreachable (${err?.message || 'network error'})`,
+    if (authService.isFirebaseMode) {
+      setHealth({ state: 'ok', message: 'Firebase connected' });
+    } else {
+      fetch('/api/health')
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((data) => {
+          if (!active) return;
+          if (data?.status === 'ok') {
+            setHealth({ state: 'ok', message: 'API connected (status: ok)' });
+          } else {
+            setHealth({ state: 'error', message: 'Unexpected API health response' });
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setHealth({
+            state: 'error',
+            message: `API unreachable (${err?.message || 'network error'})`,
+          });
         });
-      });
+    }
 
     authService
       .getMe()
@@ -125,10 +143,15 @@ export function App() {
     }
   }
 
-  function handleParsed(result, text) {
+  function handleParsed(result, text, meta) {
     setCommandError('');
     setSavedNotice(null);
     setRawText(text);
+    setLastCommandMeta(
+      meta?.source === 'voice'
+        ? { source: 'voice', locale: meta.locale || 'hi-IN' }
+        : { source: 'typed', locale: 'hi-IN' }
+    );
     setParseResult(result);
   }
 
@@ -136,18 +159,63 @@ export function App() {
     setCommandError('');
     setParseResult(null);
     setRawText('');
-    setSavedNotice(saved);
+    setManualOpen(false);
+    setSavedNotice({ ...saved, undone: false });
+    if (lastCommandMeta.source === 'voice') {
+      const replyText = formatVoiceReply(
+        'transaction_saved',
+        {
+          customerName: saved.transaction?.customerName,
+          txType: saved.transaction?.type,
+          amountPaise: saved.transaction?.amountPaise,
+          updatedBalancePaise: saved.customerBalance?.balancePaise ?? 0,
+        },
+        lastCommandMeta.locale
+      );
+      speakVoiceReply(replyText, lastCommandMeta.locale, {
+        onStart: () => setIsVoiceReplying(true),
+        onEnd: () => setIsVoiceReplying(false),
+      });
+    }
     loadWorkspaceData();
   }
 
+  async function handleUndoSaved() {
+    const txnId = savedNotice?.transaction?.id;
+    if (!txnId || undoing || savedNotice?.undone) return;
+    setUndoing(true);
+    setCommandError('');
+    try {
+      await transactionService.reverseTransaction(txnId, {
+        description: 'Undo immediately after confirmation',
+        idempotency_key: generateIdempotencyKey(),
+      });
+      setSavedNotice((prev) => (prev ? { ...prev, undone: true } : null));
+      if (lastCommandMeta.source === 'voice') {
+        const undoReply = formatVoiceReply('transaction_undone', {}, lastCommandMeta.locale);
+        speakVoiceReply(undoReply, lastCommandMeta.locale, {
+          onStart: () => setIsVoiceReplying(true),
+          onEnd: () => setIsVoiceReplying(false),
+        });
+      }
+      loadWorkspaceData();
+    } catch (err) {
+      setCommandError(err?.message || 'Failed to undo transaction');
+    } finally {
+      setUndoing(false);
+    }
+  }
+
   function handleSelectView(viewId) {
+    stopVoiceReply();
+    setIsVoiceReplying(false);
     setActiveView(viewId);
     setSelectedCustomerId(null);
   }
 
   if (auth.loading) {
     return (
-      <AuthLayout health={health}>
+      <AuthLayout>
         <StateBanner kind="loading" message="Checking session..." />
       </AuthLayout>
     );
@@ -155,7 +223,7 @@ export function App() {
 
   if (!auth.authenticated || !auth.user) {
     return (
-      <AuthLayout health={health}>
+      <AuthLayout>
         <div className="ds-stack">
           {authError && <StateBanner kind="error" message={authError} />}
           <LoginForm
@@ -177,6 +245,16 @@ export function App() {
     );
   }
 
+  const assistantState = commandError
+    ? 'error'
+    : parseResult?.status === 'needs_clarification'
+      ? 'clarification'
+      : parseResult?.status === 'ready_for_confirmation'
+        ? 'confirmation'
+        : savedNotice && !savedNotice.undone
+          ? 'success'
+          : 'idle';
+
   const savedSpeechText = savedNotice
     ? savedNotice.transaction?.customerName
       ? `Saved ${savedNotice.transaction.type} for ${savedNotice.transaction.customerName}. Updated balance is ${formatPaiseToRupees(savedNotice.customerBalance?.balancePaise ?? 0)}.`
@@ -185,7 +263,6 @@ export function App() {
 
   return (
     <AppShell
-      health={health}
       user={auth.user}
       store={auth.store}
       activeView={activeView}
@@ -201,6 +278,7 @@ export function App() {
           health={health}
           speechStatus={speechStatus}
           onStatusUpdated={setSpeechStatus}
+          onLogout={handleLogout}
         />
       ) : activeView === 'dashboard' ? (
         <DashboardView customers={customers} speechStatus={speechStatus} />
@@ -219,35 +297,82 @@ export function App() {
           />
         )
       ) : (
-        <section className="ds-stack" aria-label="Voice and Typed Commands">
+        <section className="ds-home-stage" aria-label="Voice and Typed Commands">
+          <div className="ds-row">
+            <div>
+              <h2 className="ds-card-title">Speak or Ask Your Assistant</h2>
+              <p className="ds-muted" style={{ margin: 0 }}>
+                Add customers, record udhaar/sales, check balances, undo entries, or control the app by voice.
+              </p>
+            </div>
+            <Button variant="primary" onClick={() => setManualOpen(true)}>
+              <Plus size={18} aria-hidden="true" />
+              <span>Add Transaction</span>
+            </Button>
+          </div>
+
           <VoiceControls
             language={speechStatus?.language || 'hi'}
+            assistantState={assistantState}
             onParsed={handleParsed}
             onError={(err) => setCommandError(err?.message || 'Failed to parse transcript')}
           />
 
-          <CommandInput
-            onParsed={handleParsed}
-            onError={(err) => setCommandError(err?.message || 'Failed to parse command')}
-          />
+          {isVoiceReplying && (
+            <StateBanner
+              kind="info"
+              message="Assistant is speaking the reply..."
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    stopVoiceReply();
+                    setIsVoiceReplying(false);
+                  }}
+                >
+                  Stop Speaking
+                </Button>
+              }
+            />
+          )}
 
           {commandError && <StateBanner kind="error" message={commandError} />}
 
           {savedNotice && (
             <StateBanner
-              kind="success"
-              title="Transaction saved."
+              kind={savedNotice.undone ? 'warning' : 'success'}
+              title={
+                savedNotice.undone
+                  ? 'Transaction reversed (Undo completed).'
+                  : 'Ho gaya! Transaction successfully save ho gaya.'
+              }
               message={
-                savedNotice.transaction?.customerName
-                  ? `${savedNotice.transaction.customerName} updated balance: ${formatPaiseToRupees(savedNotice.customerBalance?.balancePaise ?? 0)}`
-                  : `${savedNotice.transaction?.type} of ${formatPaiseToRupees(savedNotice.transaction?.amountPaise ?? 0)} recorded.`
+                savedNotice.undone
+                  ? 'A linked reversal counter-entry has been added to the ledger.'
+                  : savedNotice.transaction?.customerName
+                    ? `${savedNotice.transaction.customerName} updated balance: ${formatPaiseToRupees(savedNotice.customerBalance?.balancePaise ?? 0)}`
+                    : `${savedNotice.transaction?.type} of ${formatPaiseToRupees(savedNotice.transaction?.amountPaise ?? 0)} recorded.`
               }
               action={
-                <AudioPlaybackControls
-                  text={savedSpeechText}
-                  speechStatus={speechStatus}
-                  label="Speak Confirmation"
-                />
+                !savedNotice.undone ? (
+                  <div className="ds-actions">
+                    <AudioPlaybackControls
+                      text={savedSpeechText}
+                      speechStatus={speechStatus}
+                      label="Speak Confirmation"
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={undoing}
+                      onClick={handleUndoSaved}
+                    >
+                      <RotateCcw size={14} aria-hidden="true" />
+                      <span>Undo</span>
+                    </Button>
+                  </div>
+                ) : null
               }
             />
           )}
@@ -257,13 +382,41 @@ export function App() {
             rawText={rawText}
             customers={customers}
             speechStatus={speechStatus}
-            onFollowUpResult={handleParsed}
+            voiceReplyMeta={lastCommandMeta}
+            onVoiceReplyState={setIsVoiceReplying}
+            onFollowUpResult={(res, text) => handleParsed(res, text, lastCommandMeta)}
             onConfirmed={handleConfirmed}
             onClear={() => {
+              stopVoiceReply();
+              setIsVoiceReplying(false);
               setParseResult(null);
               setCommandError('');
             }}
             onError={(err) => setCommandError(err?.message || 'Command processing failed')}
+            onNavigate={(view) => handleSelectView(view)}
+            onOpenCustomer={(custId) => {
+              setSelectedCustomerId(custId);
+              setActiveView('customers');
+            }}
+            onOpenManualModal={() => setManualOpen(true)}
+            onWorkspaceChanged={loadWorkspaceData}
+            onSpeechSettingsChanged={setSpeechStatus}
+            onRunCommand={async (cmdText) => {
+              try {
+                const res = await commandService.parseCommand(cmdText);
+                handleParsed(res, cmdText);
+              } catch (err) {
+                setCommandError(err?.message || 'Command failed');
+              }
+            }}
+          />
+
+          <ManualTransactionModal
+            open={manualOpen}
+            customers={customers}
+            speechStatus={speechStatus}
+            onConfirmed={handleConfirmed}
+            onClose={() => setManualOpen(false)}
           />
         </section>
       )}

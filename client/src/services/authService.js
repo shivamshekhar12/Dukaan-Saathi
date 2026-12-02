@@ -1,3 +1,6 @@
+import { IS_FIREBASE_MODE } from './firebaseClient.js';
+import { firebaseAuthApi } from './firebaseStore.js';
+
 export function readCookie(name) {
   const prefix = `${name}=`;
   const parts = document.cookie.split(';');
@@ -42,19 +45,28 @@ export async function authRequest(path, options = {}) {
 }
 
 export const authService = {
-  getMe: () => authRequest('/api/auth/me'),
+  isFirebaseMode: IS_FIREBASE_MODE,
+  getMe: () => (IS_FIREBASE_MODE ? firebaseAuthApi.getMe() : authRequest('/api/auth/me')),
   login: (email, password) =>
-    authRequest('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    }),
+    IS_FIREBASE_MODE
+      ? firebaseAuthApi.login(email, password)
+      : authRequest('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        }),
   loginAsGuest: () =>
-    authRequest('/api/auth/guest', {
-      method: 'POST',
-    }),
+    IS_FIREBASE_MODE
+      ? firebaseAuthApi.loginAsGuest()
+      : authRequest('/api/auth/guest', {
+          method: 'POST',
+        }),
+  loginWithGoogle: () =>
+    IS_FIREBASE_MODE ? firebaseAuthApi.loginWithGoogle() : Promise.resolve(null),
   logout: () =>
-    authRequest('/api/auth/logout', {
-      method: 'POST',
-    }),
+    IS_FIREBASE_MODE
+      ? firebaseAuthApi.logout()
+      : authRequest('/api/auth/logout', {
+          method: 'POST',
+        }),
   getGoogleAuthUrl: () => '/api/auth/google',
 };

@@ -7,7 +7,7 @@ import { CreateTransactionSchema } from '../validators/transaction.schema.js';
  * CreateTransactionSchema, enforces trusted storeId ownership, writes the
  * immutable ledger entry idempotently, and returns the updated customer balance.
  */
-export function confirmTransaction({ db, storeId, payload }) {
+export async function confirmTransaction({ db, storeId, payload }) {
   const parsed = CreateTransactionSchema.safeParse(payload);
   if (!parsed.success) {
     throw new AppError(400, 'validation_error', 'Invalid transaction confirmation payload', {
@@ -18,10 +18,10 @@ export function confirmTransaction({ db, storeId, payload }) {
     });
   }
 
-  const { transaction, created } = createTransaction(db, storeId, parsed.data);
+  const { transaction, created } = await createTransaction(db, storeId, parsed.data);
 
   const customerBalance = transaction.customerId
-    ? getCustomerBalance(db, storeId, transaction.customerId)
+    ? await getCustomerBalance(db, storeId, transaction.customerId)
     : null;
 
   return {

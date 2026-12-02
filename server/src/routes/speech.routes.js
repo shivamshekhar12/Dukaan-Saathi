@@ -18,14 +18,18 @@ export function createSpeechRoutes({ db, config, ttsClient }) {
     keyGenerator: (req) => `${req.storeId}:${req.user?.id || req.ip}`,
   });
 
-  router.get('/status', (req, res) => {
-    const status = getStoreSpeechStatus({
-      db,
-      storeId: req.storeId,
-      ttsClient,
-      config,
-    });
-    return res.json(status);
+  router.get('/status', async (req, res, next) => {
+    try {
+      const status = await getStoreSpeechStatus({
+        db,
+        storeId: req.storeId,
+        ttsClient,
+        config,
+      });
+      return res.json(status);
+    } catch (err) {
+      return next(err);
+    }
   });
 
   router.post(

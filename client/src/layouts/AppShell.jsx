@@ -1,16 +1,16 @@
 import React from 'react';
-import { Badge } from '../components/Badge.jsx';
+import { BookOpenText, LayoutDashboard, LogOut, Mic, Settings } from 'lucide-react';
 import { Button } from '../components/Button.jsx';
+import { DukaanSaathiLogo } from './AuthLayout.jsx';
 
 const NAV_ITEMS = [
-  { id: 'commands', label: 'Speak' },
-  { id: 'dashboard', label: 'Dashboard' },
-  { id: 'customers', label: 'Khata' },
-  { id: 'settings', label: 'Setting' },
+  { id: 'commands', label: 'Speak', Icon: Mic },
+  { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
+  { id: 'customers', label: 'Khata', Icon: BookOpenText },
+  { id: 'settings', label: 'Setting', Icon: Settings },
 ];
 
 export function AppShell({
-  health,
   user,
   store,
   activeView,
@@ -18,23 +18,19 @@ export function AppShell({
   onLogout,
   children,
 }) {
-  const healthTone =
-    health?.state === 'ok' ? 'success' : health?.state === 'error' ? 'error' : 'neutral';
-  const healthLabel =
-    health?.state === 'ok' ? 'Online' : health?.state === 'error' ? 'Offline' : 'Checking';
-
-  function renderNavButtons() {
-    return NAV_ITEMS.map((item) => {
-      const isActive = activeView === item.id;
+  function renderNavButtons(iconSize = 20) {
+    return NAV_ITEMS.map(({ id, label, Icon }) => {
+      const isActive = activeView === id;
       return (
         <button
-          key={item.id}
+          key={id}
           type="button"
           className={`ds-nav-btn ${isActive ? 'ds-nav-btn--active' : ''}`}
-          onClick={() => onSelectView(item.id)}
+          onClick={() => onSelectView(id)}
           aria-current={isActive ? 'page' : undefined}
         >
-          <span>{item.label}</span>
+          <Icon size={iconSize} strokeWidth={isActive ? 2.25 : 1.85} aria-hidden="true" />
+          <span>{label}</span>
         </button>
       );
     });
@@ -48,29 +44,32 @@ export function AppShell({
 
       <header className="ds-topbar">
         <div className="ds-topbar-inner">
-          <div className="ds-topbar-brand">
-            <h1 className="ds-topbar-title">Dukaan Saathi</h1>
-            <span className="ds-topbar-store">
-              {store?.name || 'Store'} &middot; {user?.name || user?.email}
-            </span>
+          <div className="ds-topbar-brand-row">
+            <DukaanSaathiLogo size={34} />
+            <div className="ds-topbar-brand">
+              <h1 className="ds-topbar-title">Dukaan Saathi</h1>
+              <span className="ds-topbar-store">
+                {store?.name || 'Store'} &middot; {user?.name || user?.email}
+              </span>
+            </div>
           </div>
 
           <div className="ds-topbar-actions">
-            <Badge tone={healthTone}>{healthLabel}</Badge>
             <Button variant="secondary" size="sm" onClick={onLogout}>
-              Sign out
+              <LogOut size={16} aria-hidden="true" />
+              <span>Sign out</span>
             </Button>
           </div>
         </div>
       </header>
 
       <nav className="ds-tablet-nav" aria-label="Primary Navigation">
-        <div className="ds-tablet-nav-list">{renderNavButtons()}</div>
+        <div className="ds-tablet-nav-list">{renderNavButtons(18)}</div>
       </nav>
 
       <div className="ds-workspace">
         <aside className="ds-sidebar" aria-label="Primary Navigation">
-          {renderNavButtons()}
+          {renderNavButtons(20)}
         </aside>
 
         <main id="main-content" className="ds-main" tabIndex={-1}>
@@ -79,7 +78,7 @@ export function AppShell({
       </div>
 
       <nav className="ds-bottom-nav" aria-label="Mobile Navigation">
-        {renderNavButtons()}
+        {renderNavButtons(20)}
       </nav>
     </div>
   );

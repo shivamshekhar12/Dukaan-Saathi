@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, MessageSquareShare, Phone, Printer } from 'lucide-react';
 import { Badge } from '../components/Badge.jsx';
 import { Button } from '../components/Button.jsx';
 import { Card } from '../components/Card.jsx';
 import { StateBanner } from '../components/StateBanner.jsx';
 import { CustomerForm } from '../features/customers/CustomerForm.jsx';
+import { KhataConversation } from '../features/ledger/KhataConversation.jsx';
 import { ManualRepaymentFlow } from '../features/ledger/ManualRepaymentFlow.jsx';
-import { TransactionHistory } from '../features/ledger/TransactionHistory.jsx';
 import { formatPaiseToRupees } from '../services/commandService.js';
 import { transactionService } from '../services/transactionService.js';
 
@@ -24,6 +25,7 @@ export function CustomerProfilePage({
   const [txnLoading, setTxnLoading] = useState(false);
   const [editing, setEditing] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [shareNotice, setShareNotice] = useState('');
   const [error, setError] = useState('');
 
   const loadProfile = useCallback(async () => {
@@ -48,7 +50,7 @@ export function CustomerProfilePage({
     try {
       const res = await transactionService.getCustomerTransactions(customerId, {
         page,
-        limit: 10,
+        limit: 20,
       });
       setTransactions(res.transactions || []);
       setPagination(res.pagination || null);
@@ -58,6 +60,12 @@ export function CustomerProfilePage({
       setTxnLoading(false);
     }
   }, [customerId, page]);
+
+  useEffect(() => {
+    setPage(1);
+    setEditing(false);
+    setShareNotice('');
+  }, [customerId]);
 
   useEffect(() => {
     loadProfile();
@@ -96,18 +104,57 @@ export function CustomerProfilePage({
     }
   }
 
+  async function handleShareReminder() {
+    if (!customer) return;
+    setShareNotice('');
+    const outstandingPaise = balance?.balancePaise ?? customer.balancePaise ?? 0;
+    const message =
+      outstandingPaise > 0
+        ? `Namaste ${customer.name}, your pending Dukaan Saathi khata balance is ${formatPaiseToRupees(outstandingPaise)}. Thank you!`
+        : `Namaste ${customer.name}, your Dukaan Saathi khata balance is ${formatPaiseToRupees(outstandingPaise)}.`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: `${customer.name} Khata Summary`, text: message });
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+
+    const digits = (customer.phone || '').replace(/[^\d]/g, '');
+    if (digits) {
+      const waPhone = digits.length === 10 ? `91${digits}` : digits;
+      window.open(
+        `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`,
+        '_blank',
+        'noopener,noreferrer'
+      );
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      await navigator.clipboard.writeText(message).catch(() => {});
+      setShareNotice('Payment reminder copied to clipboard.');
+    }
+  }
+
+  const outstandingPaise = balance?.balancePaise ?? customer?.balancePaise ?? 0;
+  const owesMoney = outstandingPaise > 0;
+
   return (
-    <section className="ds-stack" aria-label="Customer Profile">
-      <div className="ds-actions">
+    <section className="ds-stack" aria-label="Customer Khata Profile">
+      <div className="ds-actions ds-no-print">
         <Button variant="secondary" onClick={onBack}>
-          Back to Customers
+          <ArrowLeft size={16} aria-hidden="true" />
+          <span>Back to Khata</span>
         </Button>
       </div>
 
       {error && <StateBanner kind="error" message={error} />}
 
       {loading ? (
-        <StateBanner kind="loading" message="Loading customer profile..." />
+        <StateBanner kind="loading" message="Loading customer khata..." />
       ) : !customer ? null : (
         <>
           <Card>
@@ -127,23 +174,61 @@ export function CustomerProfilePage({
                       {customer.archivedAt && <Badge tone="warning">Archived</Badge>}
                     </div>
                     <p className="ds-muted" style={{ margin: '0.25rem 0 0' }}>
-                      Phone: {customer.phone || '—'}
+                      Phone: {customer.phone || 'Not provided'}
                     </p>
                   </div>
+
                   <div className="ds-kpi">
                     <div className="ds-kpi-label">Outstanding Balance</div>
-                    <div className="ds-kpi-value">
-                      {formatPaiseToRupees(balance?.balancePaise ?? customer.balancePaise)}
+                    <div
+                      className={`ds-kpi-value ${owesMoney ? 'ds-amount--credit' : 'ds-amount--repayment'}`}
+                    >
+                      {formatPaiseToRupees(outstandingPaise)}
                     </div>
                   </div>
                 </div>
 
-                <div className="ds-actions">
-                  <Button variant="secondary" onClick={() => setEditing(true)}>
-                    Edit Customer
+                {balance && (
+                  <div className="ds-grid-2">
+                    <div className="ds-kpi">
+                      <div className="ds-kpi-label">Total Udhaar Given</div>
+                      <div className="ds-kpi-value ds-amount--credit">
+                        {formatPaiseToRupees(balance.totalCreditPaise || 0)}
+                      </div>
+                    </div>
+                    <div className="ds-kpi">
+                      <div className="ds-kpi-label">Total Repayments Received</div>
+                      <div className="ds-kpi-value ds-amount--repayment">
+                        {formatPaiseToRupees(balance.totalRepaymentPaise || 0)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="ds-actions ds-no-print">
+                  {customer.phone && (
+                    <a
+                      href={`tel:${customer.phone}`}
+                      className="ds-btn ds-btn--secondary ds-btn--sm"
+                    >
+                      <Phone size={15} aria-hidden="true" />
+                      <span>Call</span>
+                    </a>
+                  )}
+                  <Button variant="secondary" size="sm" onClick={handleShareReminder}>
+                    <MessageSquareShare size={15} aria-hidden="true" />
+                    <span>{owesMoney ? 'Send Reminder' : 'Share Statement'}</span>
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => window.print()}>
+                    <Printer size={15} aria-hidden="true" />
+                    <span>Print Statement</span>
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
+                    Edit Details
                   </Button>
                   <Button
-                    variant="secondary"
+                    variant="ghost"
+                    size="sm"
                     loading={actionBusy}
                     onClick={handleArchiveToggle}
                   >
@@ -154,6 +239,8 @@ export function CustomerProfilePage({
                         : 'Archive Customer'}
                   </Button>
                 </div>
+
+                {shareNotice && <StateBanner kind="success" message={shareNotice} />}
               </div>
             )}
           </Card>
@@ -164,7 +251,7 @@ export function CustomerProfilePage({
             onRecorded={refreshAll}
           />
 
-          <TransactionHistory
+          <KhataConversation
             transactions={transactions}
             pagination={pagination}
             loading={txnLoading}

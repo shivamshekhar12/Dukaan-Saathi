@@ -14,8 +14,10 @@ import { ConfirmationActions } from '../confirmation/ConfirmationActions.jsx';
 import { TransactionPreview } from '../confirmation/TransactionPreview.jsx';
 
 export function ManualRepaymentFlow({ customer, speechStatus, onRecorded }) {
+  const [entryType, setEntryType] = useState('repayment');
   const [amountInput, setAmountInput] = useState('');
   const [description, setDescription] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('cash');
   const [draft, setDraft] = useState(null);
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [isEditing, setIsEditing] = useState(false);
@@ -27,7 +29,7 @@ export function ManualRepaymentFlow({ customer, speechStatus, onRecorded }) {
     return (
       <StateBanner
         kind="warning"
-        message="Restore this customer to record new repayments."
+        message="Restore this customer to record new credit or repayments."
       />
     );
   }
@@ -42,10 +44,12 @@ export function ManualRepaymentFlow({ customer, speechStatus, onRecorded }) {
     }
 
     setDraft({
-      type: 'repayment',
+      type: entryType,
       customer_id: customer.id,
       amount_paise: amountPaise,
-      description: description.trim() || 'Manual repayment',
+      description:
+        description.trim() || (entryType === 'credit' ? 'General Items' : 'Payment received'),
+      payment_method: entryType === 'repayment' ? paymentMethod : null,
       occurred_at: null,
     });
     setIdempotencyKey(generateIdempotencyKey());
@@ -68,7 +72,7 @@ export function ManualRepaymentFlow({ customer, speechStatus, onRecorded }) {
       setDescription('');
       await onRecorded(res);
     } catch (err) {
-      setError(err?.message || 'Failed to record repayment');
+      setError(err?.message || 'Failed to record entry');
     } finally {
       setSubmitting(false);
     }
@@ -82,12 +86,29 @@ export function ManualRepaymentFlow({ customer, speechStatus, onRecorded }) {
   }
 
   return (
-    <Card aria-label="Manual Repayment" title="Record Manual Repayment">
+    <Card aria-label="Quick Customer Entry" title="Quick Khata Entry" className="ds-no-print">
       <div className="ds-stack">
         {!draft ? (
           <form className="ds-stack ds-stack--sm" onSubmit={handlePrepare}>
+            <div className="ds-actions" role="group" aria-label="Entry Type">
+              <Button
+                variant={entryType === 'repayment' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => setEntryType('repayment')}
+              >
+                You Got (Repayment)
+              </Button>
+              <Button
+                variant={entryType === 'credit' ? 'danger' : 'secondary'}
+                size="sm"
+                onClick={() => setEntryType('credit')}
+              >
+                You Gave (Udhaar)
+              </Button>
+            </div>
+
             <div className="ds-grid-2">
-              <FormField id="repay-amount" label="Repayment Amount (₹) *">
+              <FormField id="repay-amount" label="Amount (₹) *">
                 <input
                   id="repay-amount"
                   type="text"
@@ -100,23 +121,37 @@ export function ManualRepaymentFlow({ customer, speechStatus, onRecorded }) {
                 />
               </FormField>
 
-              <FormField id="repay-desc" label="Description (Optional)">
+              <FormField id="repay-desc" label="Item / Note (Optional)">
                 <input
                   id="repay-desc"
                   type="text"
                   className="ds-input"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="e.g. Cash repayment"
+                  placeholder={entryType === 'credit' ? 'e.g. Atta, Dal' : 'e.g. Cash / UPI'}
                 />
               </FormField>
             </div>
+
+            {entryType === 'repayment' && (
+              <FormField id="repay-pm" label="Payment Method">
+                <select
+                  id="repay-pm"
+                  className="ds-select"
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                >
+                  <option value="cash">Cash</option>
+                  <option value="upi">UPI</option>
+                </select>
+              </FormField>
+            )}
 
             {error && <StateBanner kind="error" message={error} />}
 
             <div className="ds-actions">
               <Button type="submit" variant="primary">
-                Review Repayment
+                Review &amp; Confirm
               </Button>
             </div>
           </form>

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { withTransaction } from '../database/db.js';
+import * as fsRepos from '../database/firestoreRepos.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { MAX_AMOUNT_PAISE, TRANSACTION_TYPES } from '../validators/transaction.schema.js';
 
@@ -15,6 +16,7 @@ export function createTransaction(
     customerId = null,
     amountPaise,
     description = null,
+    paymentMethod = null,
     occurredAt = null,
     idempotencyKey = null,
   }
@@ -29,6 +31,18 @@ export function createTransaction(
       'invalid_amount',
       `amountPaise must be a positive integer up to ${MAX_AMOUNT_PAISE}`
     );
+  }
+
+  if (db?.isFirestore) {
+    return fsRepos.createTransaction(db.firestore, storeId, {
+      type,
+      customerId,
+      amountPaise,
+      description,
+      paymentMethod,
+      occurredAt,
+      idempotencyKey,
+    });
   }
 
   const needsCustomer = type === 'credit' || type === 'repayment';
@@ -75,6 +89,7 @@ export function createTransaction(
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const effectiveOccurredAt = occurredAt ? new Date(occurredAt).toISOString() : createdAt;
+    const storedDescription = formatDescriptionWithPaymentMethod(description, paymentMethod);
 
     db.prepare(
       `INSERT INTO transactions (
@@ -87,7 +102,7 @@ export function createTransaction(
       customerId || null,
       type,
       amountPaise,
-      description?.trim() || null,
+      storedDescription,
       effectiveOccurredAt,
       createdAt,
       normalizedKey
@@ -110,6 +125,13 @@ export function reverseTransaction(
   transactionId,
   { description = null, occurredAt = null, idempotencyKey = null } = {}
 ) {
+  if (db?.isFirestore) {
+    return fsRepos.reverseTransaction(db.firestore, storeId, transactionId, {
+      description,
+      occurredAt,
+      idempotencyKey,
+    });
+  }
   const normalizedKey = idempotencyKey?.trim() || null;
 
   return withTransaction(db, () => {
@@ -184,6 +206,7 @@ export function reverseTransaction(
 }
 
 export function getTransactionById(db, storeId, transactionId) {
+  if (db?.isFirestore) return fsRepos.getTransactionById(db.firestore, storeId, transactionId);
   const row = db
     .prepare(
       `SELECT
@@ -210,6 +233,15 @@ export function listTransactions(
   storeId,
   { customerId, type, page = undefined, limit = 50, offset = 0 } = {}
 ) {
+  if (db?.isFirestore) {
+    return fsRepos.listTransactions(db.firestore, storeId, {
+      customerId,
+      type,
+      page,
+      limit,
+      offset,
+    });
+  }
   const effectiveOffset = page !== undefined ? (page - 1) * limit : offset;
   const effectivePage = page !== undefined ? page : Math.floor(offset / limit) + 1;
 
@@ -273,6 +305,7 @@ export function listTransactions(
  * sum(credit amounts) - sum(repayment amounts), with reversals applying opposite effect.
  */
 export function getCustomerBalance(db, storeId, customerId) {
+  if (db?.isFirestore) return fsRepos.getCustomerBalance(db.firestore, storeId, customerId);
   const customer = db
     .prepare('SELECT id FROM customers WHERE id = ? AND store_id = ?')
     .get(customerId, storeId);
@@ -322,6 +355,24 @@ export function getCustomerBalance(db, storeId, customerId) {
   };
 }
 
+function formatDescriptionWithPaymentMethod(description, paymentMethod) {
+  const clean = description?.trim() || '';
+  if (!paymentMethod) return clean || null;
+  const tag = paymentMethod === 'upi' ? '[UPI]' : '[Cash]';
+  if (/^\[(upi|cash)\]/i.test(clean)) {
+    return clean;
+  }
+  return clean ? `${tag} ${clean}` : tag;
+}
+
+function extractPaymentMethod(type, description) {
+  const desc = description || '';
+  if (/\[upi\]/i.test(desc)) return 'upi';
+  if (/\[cash\]/i.test(desc)) return 'cash';
+  if (type === 'sale') return 'cash';
+  return null;
+}
+
 function mapTransactionRow(row) {
   return {
     id: row.id,
@@ -331,6 +382,7 @@ function mapTransactionRow(row) {
     type: row.type,
     amountPaise: Number(row.amount_paise),
     description: row.description || null,
+    paymentMethod: extractPaymentMethod(row.type, row.description),
     occurredAt: row.occurred_at,
     createdAt: row.created_at,
     reversesId: row.reverses_id || null,

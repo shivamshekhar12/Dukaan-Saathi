@@ -66,10 +66,10 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
     });
   }
 
-  router.post('/login', authRateLimiter, validateBody(LoginBodySchema), (req, res, next) => {
+  router.post('/login', authRateLimiter, validateBody(LoginBodySchema), async (req, res, next) => {
     try {
       const { email, password } = req.validatedBody;
-      const result = loginWithPassword(db, config, email, password);
+      const result = await loginWithPassword(db, config, email, password);
 
       setSessionCookie(res, result.sessionId);
       setCsrfCookie(res, generateCsrfToken(), config);
@@ -87,9 +87,9 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
     }
   });
 
-  router.post('/guest', authRateLimiter, (_req, res, next) => {
+  router.post('/guest', authRateLimiter, async (_req, res, next) => {
     try {
-      const result = loginAsGuest(db, config);
+      const result = await loginAsGuest(db, config);
 
       setSessionCookie(res, result.sessionId);
       setCsrfCookie(res, generateCsrfToken(), config);
@@ -107,50 +107,58 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
     }
   });
 
-  router.post('/logout', requireCsrf, (req, res) => {
-    const sessionId = req.cookies?.[SESSION_COOKIE_NAME];
-    logoutSession(db, sessionId);
-    clearSessionCookies(res);
-    return res.json({ ok: true });
+  router.post('/logout', requireCsrf, async (req, res, next) => {
+    try {
+      const sessionId = req.cookies?.[SESSION_COOKIE_NAME];
+      await logoutSession(db, sessionId);
+      clearSessionCookies(res);
+      return res.json({ ok: true });
+    } catch (err) {
+      return next(err);
+    }
   });
 
-  router.get('/me', (req, res) => {
-    const googleEnabled = isGoogleOAuthConfigured(config);
-    const sessionId = req.cookies?.[SESSION_COOKIE_NAME];
-    const session = getSessionWithUser(db, sessionId);
+  router.get('/me', async (req, res, next) => {
+    try {
+      const googleEnabled = isGoogleOAuthConfigured(config);
+      const sessionId = req.cookies?.[SESSION_COOKIE_NAME];
+      const session = await getSessionWithUser(db, sessionId);
 
-    if (!session) {
-      if (sessionId) {
-        clearSessionCookies(res);
+      if (!session) {
+        if (sessionId) {
+          clearSessionCookies(res);
+        }
+        return res.json({
+          authenticated: false,
+          user: null,
+          store: null,
+          oauth: { googleEnabled },
+        });
       }
+
+      const store = await getUserStoreMembership(db, session.user.id);
+      if (!store) {
+        await logoutSession(db, session.sessionId);
+        clearSessionCookies(res);
+        return res.status(403).json({
+          error: 'no_store_membership',
+          message: 'User does not belong to any store',
+        });
+      }
+
+      if (!req.cookies?.[CSRF_COOKIE_NAME]) {
+        setCsrfCookie(res, generateCsrfToken(), config);
+      }
+
       return res.json({
-        authenticated: false,
-        user: null,
-        store: null,
+        authenticated: true,
+        user: session.user,
+        store,
         oauth: { googleEnabled },
       });
+    } catch (err) {
+      return next(err);
     }
-
-    const store = getUserStoreMembership(db, session.user.id);
-    if (!store) {
-      logoutSession(db, session.sessionId);
-      clearSessionCookies(res);
-      return res.status(403).json({
-        error: 'no_store_membership',
-        message: 'User does not belong to any store',
-      });
-    }
-
-    if (!req.cookies?.[CSRF_COOKIE_NAME]) {
-      setCsrfCookie(res, generateCsrfToken(), config);
-    }
-
-    return res.json({
-      authenticated: true,
-      user: session.user,
-      store,
-      oauth: { googleEnabled },
-    });
   });
 
   router.get('/google', authRateLimiter, (_req, res) => {

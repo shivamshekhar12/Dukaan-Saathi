@@ -92,7 +92,7 @@ export function DashboardView({ customers, speechStatus }) {
           {customers.length === 0 ? (
             <StateBanner
               kind="empty"
-              message="No active customers yet. Add a customer in Customers to check balances."
+              message="No active customers yet. Add a customer in Khata to check balances."
             />
           ) : (
             <form className="ds-toolbar" onSubmit={handleLookupBalance}>

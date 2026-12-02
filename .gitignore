@@ -7,3 +7,7 @@ data/
 *.db-shm
 coverage/
 .DS_Store
+functions/.env*
+functions/node_modules/
+functions/server_src/
+.firebase/

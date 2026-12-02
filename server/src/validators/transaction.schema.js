@@ -13,6 +13,8 @@ function normalizeCreatePayload(raw) {
     customerId: raw.customerId !== undefined ? raw.customerId : raw.customer_id,
     amountPaise: raw.amountPaise !== undefined ? raw.amountPaise : raw.amount_paise,
     description: raw.description,
+    paymentMethod:
+      raw.paymentMethod !== undefined ? raw.paymentMethod : raw.payment_method,
     occurredAt: occurred === null ? undefined : occurred,
     idempotencyKey:
       raw.idempotencyKey !== undefined ? raw.idempotencyKey : raw.idempotency_key,
@@ -31,6 +33,7 @@ export const CreateTransactionSchema = z.preprocess(
         .positive('amountPaise must be greater than 0')
         .max(MAX_AMOUNT_PAISE, `amountPaise cannot exceed ${MAX_AMOUNT_PAISE}`),
       description: z.string().trim().max(300).optional().nullable(),
+      paymentMethod: z.enum(['cash', 'upi']).optional().nullable(),
       occurredAt: z.string().datetime({ offset: true }).optional(),
       idempotencyKey: z.string().trim().min(1).max(128).optional().nullable(),
     })

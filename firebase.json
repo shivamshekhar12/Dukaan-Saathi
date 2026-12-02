@@ -1,0 +1,34 @@
+{
+  "auth": {
+    "providers": {
+      "anonymous": true,
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Dukaan Saathi",
+        "supportEmail": "shivamshekhar8709@gmail.com",
+        "authorizedRedirectUris": [
+          "https://dukaan-saathi-2026.firebaseapp.com/__/auth/handler",
+          "https://dukaan-saathi-2026.web.app/__/auth/handler"
+        ]
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "hosting": {
+    "public": "client/dist",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

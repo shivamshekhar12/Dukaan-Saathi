@@ -1,3 +1,5 @@
+import * as fsRepos from '../database/firestoreRepos.js';
+
 const FORMULA_LEADING_PATTERN = /^[\s]*[=+\-@\t\r]/;
 
 /**
@@ -31,6 +33,7 @@ function formatPaiseAsRupeesPlain(paise) {
  * Exports all immutable transactions belonging strictly to storeId as RFC 4180 CSV.
  */
 export function exportStoreTransactionsCsv(db, storeId) {
+  if (db?.isFirestore) return fsRepos.exportStoreTransactionsCsv(db.firestore, storeId);
   const rows = db
     .prepare(
       `SELECT

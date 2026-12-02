@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { withTransaction } from '../database/db.js';
+import * as fsRepos from '../database/firestoreRepos.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 export function hashPassword(password, rounds = 12) {
@@ -15,6 +16,7 @@ export function verifyPassword(password, passwordHash) {
 }
 
 export function createSession(db, userId, ttlHours = 168) {
+  if (db?.isFirestore) return fsRepos.createSession(db.firestore, userId, ttlHours);
   const sessionId = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000).toISOString();
 
@@ -28,6 +30,7 @@ export function createSession(db, userId, ttlHours = 168) {
 }
 
 export function getSessionWithUser(db, sessionId) {
+  if (db?.isFirestore) return fsRepos.getSessionWithUser(db.firestore, sessionId);
   if (!sessionId || typeof sessionId !== 'string') {
     return null;
   }
@@ -69,6 +72,7 @@ export function getSessionWithUser(db, sessionId) {
 }
 
 export function getUserStoreMembership(db, userId) {
+  if (db?.isFirestore) return fsRepos.getUserStoreMembership(db.firestore, userId);
   const row = db
     .prepare(
       `SELECT
@@ -97,6 +101,7 @@ export function getUserStoreMembership(db, userId) {
 }
 
 export function loginWithPassword(db, config, email, password) {
+  if (db?.isFirestore) return fsRepos.loginWithPassword(db.firestore, config, email, password);
   const normalizedEmail = email.trim().toLowerCase();
   const user = db
     .prepare('SELECT id, name, email, password_hash, created_at FROM users WHERE email = ?')
@@ -130,6 +135,7 @@ export function loginWithPassword(db, config, email, password) {
 }
 
 export function logoutSession(db, sessionId) {
+  if (db?.isFirestore) return fsRepos.logoutSession(db.firestore, sessionId);
   if (!sessionId) return;
   db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
 }
@@ -217,6 +223,7 @@ function provisionEmptyStoreUser(db, { name, email, googleSubject = null, storeN
 }
 
 export function loginAsGuest(db, config) {
+  if (db?.isFirestore) return fsRepos.loginAsGuest(db.firestore, config);
   const suffix = crypto.randomBytes(4).toString('hex');
   const user = provisionEmptyStoreUser(db, {
     name: 'Guest Shopkeeper',
@@ -246,6 +253,9 @@ export async function authenticateGoogleUser(
   code,
   { exchangeGoogleCode = defaultExchangeGoogleCode } = {}
 ) {
+  if (db?.isFirestore) {
+    return fsRepos.authenticateGoogleUser(db.firestore, config, code, exchangeGoogleCode);
+  }
   const profile = await exchangeGoogleCode(config, code);
   if (!profile?.sub || !profile?.email) {
     throw new AppError(400, 'oauth_invalid_profile', 'Google profile missing required fields');
