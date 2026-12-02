@@ -1,21 +1,59 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { Pencil, RotateCcw } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 import { formatPaiseToRupees } from '../../services/commandService.js';
+import { formatIstDateTime } from '../../services/dateTimeUtils.js';
+import { getTransactionPresentation } from '../../services/transactionPresentation.js';
+import {
+  generateIdempotencyKey,
+  transactionService,
+} from '../../services/transactionService.js';
+import { EditTransactionModal } from '../ledger/EditTransactionModal.jsx';
+import { TransactionTypeIcon } from '../ledger/TransactionIcon.jsx';
 
 export function RecentTransactionsList({
   transactions,
+  customers = [],
   pagination,
   loading,
   error,
   onPageChange,
+  onTransactionChanged,
 }) {
+  const [editingTxn, setEditingTxn] = useState(null);
+  const [actionNotice, setActionNotice] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [reversingId, setReversingId] = useState(null);
+
+  async function handleQuickReverse(txn) {
+    if (reversingId) return;
+    setReversingId(txn.id);
+    setActionError('');
+    setActionNotice('');
+    try {
+      await transactionService.reverseTransaction(txn.id, {
+        description: `Reversed from dashboard (${txn.id})`,
+        occurred_at: txn.occurredAt,
+        idempotency_key: generateIdempotencyKey(),
+      });
+      setActionNotice('Transaction reversed and totals recalculated.');
+      await onTransactionChanged?.();
+    } catch (err) {
+      setActionError(err?.message || 'Failed to reverse transaction');
+    } finally {
+      setReversingId(null);
+    }
+  }
+
   return (
     <Card aria-label="Recent Transactions" title="Recent Store Transactions">
       <div className="ds-stack ds-stack--sm">
         {error && <StateBanner kind="error" message={error} />}
+        {actionError && <StateBanner kind="error" message={actionError} />}
+        {actionNotice && <StateBanner kind="success" message={actionNotice} />}
 
         {loading ? (
           <StateBanner kind="loading" message="Loading recent transactions..." />
@@ -27,26 +65,67 @@ export function RecentTransactionsList({
         ) : (
           <>
             <ul className="ds-list">
-              {transactions.map((txn) => (
-                <li key={txn.id} className="ds-list-item">
-                  <div>
+              {transactions.map((txn) => {
+                const pres = getTransactionPresentation(txn);
+                const canModify = !txn.isReversal && !txn.isReversed;
+
+                return (
+                  <li key={txn.id} className={`ds-list-item ${pres.colorClass}`}>
+                    <div>
+                      <div className="ds-actions">
+                        <Badge tone={pres.badgeTone}>
+                          <span className="ds-actions" style={{ gap: '0.25rem' }}>
+                            <TransactionTypeIcon iconKey={pres.iconKey} size={13} />
+                            {pres.label}
+                          </span>
+                        </Badge>
+                        {txn.customerName && <strong>{txn.customerName}</strong>}
+                        {pres.meta.edited && <Badge tone="neutral">Edited</Badge>}
+                        {pres.meta.purchaseStatus === 'purchased' && (
+                          <Badge tone="purple">Purchased</Badge>
+                        )}
+                      </div>
+                      <div className="ds-muted" style={{ marginTop: '0.2rem' }}>
+                        <span>{formatIstDateTime(txn.occurredAt)} IST</span>
+                        {pres.cleanDescription ? ` — ${pres.cleanDescription}` : ''}
+                      </div>
+                    </div>
+
                     <div className="ds-actions">
-                      <strong>{txn.type}</strong>
-                      {txn.customerName && <span>— {txn.customerName}</span>}
-                      {txn.isReversal && <Badge tone="warning">Reversal</Badge>}
-                      {txn.isReversed && <Badge tone="error">Reversed</Badge>}
+                      <span className={`ds-amount ds-tx-amount--${pres.tone}`}>
+                        {pres.signPrefix}
+                        {formatPaiseToRupees(txn.amountPaise)}
+                      </span>
+                      {canModify && (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Edit ${pres.label} transaction`}
+                            onClick={() => {
+                              setActionNotice('');
+                              setActionError('');
+                              setEditingTxn(txn);
+                            }}
+                          >
+                            <Pencil size={14} aria-hidden="true" />
+                            <span>Edit</span>
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Reverse ${pres.label} transaction`}
+                            loading={reversingId === txn.id}
+                            onClick={() => handleQuickReverse(txn)}
+                          >
+                            <RotateCcw size={14} aria-hidden="true" />
+                          </Button>
+                        </>
+                      )}
                     </div>
-                    <div className="ds-muted">
-                      {txn.occurredAt}
-                      {txn.description ? ` — ${txn.description}` : ''}
-                    </div>
-                  </div>
-                  <span className="ds-amount">
-                    {txn.isReversal ? '-' : ''}
-                    {formatPaiseToRupees(txn.amountPaise)}
-                  </span>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
 
             {pagination && pagination.totalPages > 1 && (
@@ -75,6 +154,19 @@ export function RecentTransactionsList({
           </>
         )}
       </div>
+
+      {editingTxn && (
+        <EditTransactionModal
+          transaction={editingTxn}
+          customers={customers}
+          onClose={() => setEditingTxn(null)}
+          onSaved={async () => {
+            setEditingTxn(null);
+            setActionNotice('Changes saved via audit trail and balances updated.');
+            await onTransactionChanged?.();
+          }}
+        />
+      )}
     </Card>
   );
 }

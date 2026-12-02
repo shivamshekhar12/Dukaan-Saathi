@@ -7,9 +7,10 @@ import { formatPaiseToRupees } from '../../services/commandService.js';
 import { dashboardService, getTodayIstDate } from '../../services/dashboardService.js';
 import { AudioPlaybackControls } from '../speech/AudioPlaybackControls.jsx';
 import { DailySummaryCard } from './DailySummaryCard.jsx';
+import { DashboardAnalytics } from './DashboardAnalytics.jsx';
 import { RecentTransactionsList } from './RecentTransactionsList.jsx';
 
-export function DashboardView({ customers, speechStatus }) {
+export function DashboardView({ customers, speechStatus, onDataChanged }) {
   const [istDate, setIstDate] = useState(() => getTodayIstDate());
   const [summary, setSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
@@ -20,6 +21,7 @@ export function DashboardView({ customers, speechStatus }) {
   const [pagination, setPagination] = useState(null);
   const [txnsLoading, setTxnsLoading] = useState(true);
   const [txnsError, setTxnsError] = useState('');
+  const [analyticsTick, setAnalyticsTick] = useState(0);
 
   const [lookupCustomerId, setLookupCustomerId] = useState('');
   const [lookupResult, setLookupResult] = useState(null);
@@ -84,6 +86,8 @@ export function DashboardView({ customers, speechStatus }) {
         onDateChange={setIstDate}
       />
 
+      <DashboardAnalytics refreshTrigger={analyticsTick} />
+
       <Card
         aria-label="Quick Customer Balance Query"
         title="Check Customer Balance (Read-Only)"
@@ -145,10 +149,16 @@ export function DashboardView({ customers, speechStatus }) {
 
       <RecentTransactionsList
         transactions={transactions}
+        customers={customers}
         pagination={pagination}
         loading={txnsLoading}
         error={txnsError}
         onPageChange={setPage}
+        onTransactionChanged={async () => {
+          setAnalyticsTick((n) => n + 1);
+          await Promise.all([loadSummary(), loadRecent()]);
+          onDataChanged?.();
+        }}
       />
     </section>
   );

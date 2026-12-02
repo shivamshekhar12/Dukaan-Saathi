@@ -2,9 +2,18 @@ import { authRequest, readCookie } from './authService.js';
 import { IS_FIREBASE_MODE } from './firebaseClient.js';
 import { devanagariToHinglish } from './languageCatalog.js';
 
+let activeLiveSession = null;
+
 export function isMobileBrowser() {
   if (typeof navigator === 'undefined') return false;
   return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+}
+
+export function isSecureContextForVoice() {
+  if (typeof window === 'undefined') return true;
+  if (window.isSecureContext === true) return true;
+  const host = window.location?.hostname || '';
+  return host === 'localhost' || host === '127.0.0.1';
 }
 
 export function isBrowserVoiceSupported() {
@@ -59,6 +68,15 @@ export function startLiveSpeechPreview({
       (window.SpeechRecognition || window.webkitSpeechRecognition));
   if (!SpeechRec) return null;
 
+  if (activeLiveSession) {
+    try {
+      activeLiveSession.abort();
+    } catch {
+      // Ignore cleanup race from previous session
+    }
+    activeLiveSession = null;
+  }
+
   const isMobile = mobile !== undefined ? Boolean(mobile) : isMobileBrowser();
   const recognition = new SpeechRec();
   recognition.continuous = !isMobile;
@@ -73,9 +91,22 @@ export function startLiveSpeechPreview({
   let resolveStop = null;
   let stopTimer = null;
 
+  function detachLifecycleListeners() {
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', onPageHide);
+    }
+  }
+
   function finish() {
     if (ended) return;
     ended = true;
+    detachLifecycleListeners();
+    if (activeLiveSession === controller) {
+      activeLiveSession = null;
+    }
     if (stopTimer) {
       clearTimeout(stopTimer);
       stopTimer = null;
@@ -125,17 +156,7 @@ export function startLiveSpeechPreview({
     finish();
   };
 
-  try {
-    recognition.start();
-  } catch (err) {
-    onError?.({
-      code: 'start_failed',
-      message: err?.message || 'Could not start speech recognition.',
-    });
-    return null;
-  }
-
-  return {
+  const controller = {
     stop() {
       if (ended) return Promise.resolve(lastCombined);
       stopRequested = true;
@@ -161,6 +182,45 @@ export function startLiveSpeechPreview({
       finish();
     },
   };
+
+  function onVisibilityChange() {
+    if (typeof document !== 'undefined' && document.hidden && !ended && !aborted) {
+      stopRequested = true;
+      try {
+        recognition.stop();
+      } catch {
+        controller.abort();
+      }
+    }
+  }
+
+  function onPageHide() {
+    if (!ended && !aborted) {
+      controller.abort();
+    }
+  }
+
+  activeLiveSession = controller;
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', onPageHide);
+  }
+
+  try {
+    recognition.start();
+  } catch (err) {
+    detachLifecycleListeners();
+    if (activeLiveSession === controller) activeLiveSession = null;
+    onError?.({
+      code: 'start_failed',
+      message: err?.message || 'Could not start speech recognition.',
+    });
+    return null;
+  }
+
+  return controller;
 }
 
 export async function getVoiceStatus() {
@@ -260,10 +320,29 @@ export async function startHoldToTalkRecording({ onLevel } = {}) {
   async function cleanup() {
     if (finished) return;
     finished = true;
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', handleBackgroundInterrupt);
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', handleBackgroundInterrupt);
+    }
     processor.disconnect();
     source.disconnect();
     stream.getTracks().forEach((track) => track.stop());
     await audioCtx.close().catch(() => {});
+  }
+
+  function handleBackgroundInterrupt() {
+    if (typeof document !== 'undefined' && document.hidden) {
+      cleanup().catch(() => {});
+    }
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', handleBackgroundInterrupt);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', handleBackgroundInterrupt);
   }
 
   return {

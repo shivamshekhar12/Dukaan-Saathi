@@ -51,49 +51,57 @@ export function DailySummaryCard({
         ) : !summary ? null : (
           <>
             <div className="ds-kpi-grid">
-              <div className="ds-kpi">
+              <div className="ds-kpi ds-kpi--blue">
                 <div className="ds-kpi-label">Today&apos;s Sales</div>
-                <div className="ds-kpi-value">{formatPaiseToRupees(summary.sales_paise)}</div>
+                <div className="ds-kpi-value ds-tx-amount--blue">
+                  {formatPaiseToRupees(summary.sales_paise)}
+                </div>
               </div>
-              <div className="ds-kpi">
+              <div className="ds-kpi ds-kpi--blue">
                 <div className="ds-kpi-label">Cash Sales</div>
-                <div className="ds-kpi-value">
+                <div className="ds-kpi-value ds-tx-amount--blue">
                   {formatPaiseToRupees(summary.cash_sales_paise ?? summary.sales_paise)}
                 </div>
               </div>
-              <div className="ds-kpi">
+              <div className="ds-kpi ds-kpi--blue">
                 <div className="ds-kpi-label">UPI Sales</div>
-                <div className="ds-kpi-value">
+                <div className="ds-kpi-value ds-tx-amount--blue">
                   {formatPaiseToRupees(summary.upi_sales_paise ?? 0)}
                 </div>
               </div>
-              <div className="ds-kpi">
-                <div className="ds-kpi-label">Credit Sales (Udhaar)</div>
-                <div className="ds-kpi-value ds-amount--credit">
+              <div className="ds-kpi ds-kpi--orange">
+                <div className="ds-kpi-label">Udhaar Given</div>
+                <div className="ds-kpi-value ds-tx-amount--orange">
                   {formatPaiseToRupees(summary.credit_paise)}
                 </div>
               </div>
-              <div className="ds-kpi">
-                <div className="ds-kpi-label">Repayments Received</div>
-                <div className="ds-kpi-value ds-amount--repayment">
+              <div className="ds-kpi ds-kpi--green">
+                <div className="ds-kpi-label">Udhaar Received</div>
+                <div className="ds-kpi-value ds-tx-amount--green">
                   {formatPaiseToRupees(summary.repayments_paise)}
                 </div>
               </div>
-              <div className="ds-kpi">
+              <div className="ds-kpi ds-kpi--red">
                 <div className="ds-kpi-label">Total Expenses</div>
-                <div className="ds-kpi-value">{formatPaiseToRupees(summary.expenses_paise)}</div>
+                <div className="ds-kpi-value ds-tx-amount--red">
+                  {formatPaiseToRupees(summary.expenses_paise)}
+                </div>
               </div>
-              <div className="ds-kpi">
+              <div className="ds-kpi ds-kpi--purple">
                 <div className="ds-kpi-label">Purchases</div>
-                <div className="ds-kpi-value">
+                <div className="ds-kpi-value ds-tx-amount--purple">
                   {formatPaiseToRupees(summary.purchases_paise ?? 0)}
                 </div>
               </div>
-              <div className="ds-kpi">
-                <div className="ds-kpi-label">Outstanding Udhaar</div>
-                <div className="ds-kpi-value ds-amount--credit">
+              <div className="ds-kpi ds-kpi--orange">
+                <div className="ds-kpi-label">Total Outstanding Credit</div>
+                <div className="ds-kpi-value ds-tx-amount--orange">
                   {formatPaiseToRupees(summary.total_outstanding_udhaar_paise ?? 0)}
                 </div>
+              </div>
+              <div className="ds-kpi">
+                <div className="ds-kpi-label">Transactions ({summary.date})</div>
+                <div className="ds-kpi-value">{summary.transaction_count ?? 0}</div>
               </div>
             </div>
 

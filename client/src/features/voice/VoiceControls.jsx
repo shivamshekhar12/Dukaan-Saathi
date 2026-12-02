@@ -14,6 +14,7 @@ import {
   isBrowserVoiceSupported,
   isLiveSpeechPreviewSupported,
   isMobileBrowser,
+  isSecureContextForVoice,
   startHoldToTalkRecording,
   startLiveSpeechPreview,
   transcribeAudioBlob,
@@ -47,11 +48,14 @@ function formatElapsed(seconds) {
 export function VoiceControls({
   language = 'hi',
   assistantState = 'idle',
+  externalMicSignal = 0,
+  onListeningStateChange,
   onParsed,
   onError,
 }) {
   const browserSupported = isBrowserVoiceSupported();
   const livePreviewSupported = isLiveSpeechPreviewSupported();
+  const secureContext = isSecureContextForVoice();
 
   const [voiceStatus, setVoiceStatus] = useState(null);
   const [permissionState, setPermissionState] = useState('prompt');
@@ -71,6 +75,22 @@ export function VoiceControls({
   const livePreviewRef = useRef(null);
   const liveCombinedRef = useRef('');
   const timerRef = useRef(null);
+  const prevSignalRef = useRef(externalMicSignal);
+
+  useEffect(() => {
+    onListeningStateChange?.(recordingState === 'recording' || recordingState === 'requesting');
+  }, [recordingState, onListeningStateChange]);
+
+  useEffect(() => {
+    if (externalMicSignal > 0 && externalMicSignal !== prevSignalRef.current) {
+      prevSignalRef.current = externalMicSignal;
+      if (recordingState === 'recording') {
+        handleStopListening();
+      } else if (recordingState === 'idle') {
+        handleStartListening();
+      }
+    }
+  }, [externalMicSignal]);
 
   useEffect(() => {
     let active = true;
@@ -122,7 +142,7 @@ export function VoiceControls({
   async function handleStartListening() {
     const useDirectSpeechOnly = IS_FIREBASE_MODE || voiceStatus?.provider === 'browser_speech';
     const canListen = useDirectSpeechOnly ? livePreviewSupported : browserSupported;
-    if (!canListen || !voiceStatus?.configured || recordingState !== 'idle') {
+    if (!secureContext || !canListen || !voiceStatus?.configured || recordingState !== 'idle') {
       return;
     }
 
@@ -304,6 +324,7 @@ export function VoiceControls({
       : browserSupported;
 
   const micDisabled =
+    !secureContext ||
     !effectiveVoiceSupported ||
     !voiceStatus?.configured ||
     recordingState === 'requesting' ||
@@ -424,10 +445,20 @@ export function VoiceControls({
           <RecordingState
             voiceStatus={voiceStatus}
             browserSupported={effectiveVoiceSupported}
+            secureContext={secureContext}
             permissionState={permissionState}
             recordingState={recordingState}
             error={voiceError}
             onCancelRecording={handleCancelRecording}
+            onRetry={() => {
+              setPermissionState('prompt');
+              setVoiceError('');
+              handleStartListening();
+            }}
+            onClearError={() => {
+              setPermissionState('prompt');
+              setVoiceError('');
+            }}
           />
         </div>
       </Card>

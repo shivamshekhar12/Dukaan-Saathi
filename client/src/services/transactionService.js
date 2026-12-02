@@ -89,16 +89,44 @@ export const transactionService = {
       ? firebaseLedgerApi.getCustomerBalance(customerId)
       : authRequest(`/api/customers/${encodeURIComponent(customerId)}/balance`),
 
-  reverseTransaction: (transactionId, { description, idempotency_key }) =>
+  reverseTransaction: (transactionId, { description, occurred_at, idempotency_key }) =>
     IS_FIREBASE_MODE
-      ? firebaseLedgerApi.reverseTransaction(transactionId, { description, idempotency_key })
+      ? firebaseLedgerApi.reverseTransaction(transactionId, { description, occurred_at, idempotency_key })
       : authRequest(`/api/transactions/${encodeURIComponent(transactionId)}/reverse`, {
           method: 'POST',
           body: JSON.stringify({
             description: description || null,
+            ...(occurred_at ? { occurredAt: occurred_at } : {}),
             idempotencyKey: idempotency_key || null,
           }),
         }),
+
+  async editTransaction(transactionId, payload) {
+    if (IS_FIREBASE_MODE) {
+      return firebaseLedgerApi.editTransaction(transactionId, payload);
+    }
+    const baseKey = payload.idempotency_key || generateIdempotencyKey();
+    const rawDesc = String(payload.description || '').trim();
+    const editedDesc = /^\[Edited\]/i.test(rawDesc)
+      ? rawDesc
+      : `[Edited] ${rawDesc || 'Corrected Entry'}`;
+    return authRequest(`/api/transactions/${encodeURIComponent(transactionId)}/edit`, {
+      method: 'POST',
+      body: JSON.stringify({
+        type: payload.type,
+        customer_id:
+          payload.type === 'credit' || payload.type === 'repayment' ? payload.customer_id : null,
+        amount_paise: payload.amount_paise,
+        description: editedDesc,
+        payment_method: payload.payment_method ?? null,
+        occurred_at: payload.occurred_at || payload.original_occurred_at,
+        idempotency_key: baseKey,
+      }),
+    });
+  },
+
+  refreshStoreData: () =>
+    IS_FIREBASE_MODE ? firebaseLedgerApi.refreshStoreData() : Promise.resolve({ ok: true }),
 
   async exportTransactionsCsv() {
     if (IS_FIREBASE_MODE) {

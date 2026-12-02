@@ -33,6 +33,12 @@ const GoogleCallbackQuerySchema = z.object({
   state: z.string().min(1).max(256),
 });
 
+const UpdateProfileSchema = z.object({
+  name: z.string().trim().min(1, 'Full name is required').max(120),
+  shopName: z.string().trim().min(1, 'Shop name is required').max(120),
+  phone: z.string().trim().max(30).optional().nullable(),
+});
+
 export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
   const router = Router();
   const isProd = config.nodeEnv === 'production';
@@ -160,6 +166,45 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
       return next(err);
     }
   });
+
+  router.patch(
+    '/profile',
+    authRateLimiter,
+    requireCsrf,
+    validateBody(UpdateProfileSchema),
+    async (req, res, next) => {
+      try {
+        const sessionId = req.cookies?.[SESSION_COOKIE_NAME];
+        const session = await getSessionWithUser(db, sessionId);
+        if (!session) {
+          return res.status(401).json({
+            error: 'unauthorized',
+            message: 'Authentication required',
+          });
+        }
+        const store = await getUserStoreMembership(db, session.user.id);
+        if (!store) {
+          return res.status(403).json({
+            error: 'no_store_membership',
+            message: 'User does not belong to any store',
+          });
+        }
+
+        const { name, shopName } = req.validatedBody;
+        if (!db?.isFirestore) {
+          db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, session.user.id);
+          db.prepare('UPDATE stores SET name = ? WHERE id = ?').run(shopName, store.id);
+        }
+
+        return res.json({
+          user: { ...session.user, name },
+          store: { ...store, name: shopName },
+        });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
 
   router.get('/google', authRateLimiter, (_req, res) => {
     if (!isGoogleOAuthConfigured(config)) {

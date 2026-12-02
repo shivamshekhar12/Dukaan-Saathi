@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, MessageSquareShare, Phone, Printer } from 'lucide-react';
+import { ArrowLeft, MessageSquareShare, Phone, Plus, Printer } from 'lucide-react';
 import { Badge } from '../components/Badge.jsx';
 import { Button } from '../components/Button.jsx';
 import { Card } from '../components/Card.jsx';
@@ -10,11 +10,19 @@ import { ManualRepaymentFlow } from '../features/ledger/ManualRepaymentFlow.jsx'
 import { formatPaiseToRupees } from '../services/commandService.js';
 import { transactionService } from '../services/transactionService.js';
 
+function sanitizePhoneForTel(phone) {
+  const cleaned = String(phone || '').replace(/[^\d+]/g, '');
+  const digitsOnly = cleaned.replace(/\D/g, '');
+  return digitsOnly.length >= 7 ? cleaned : null;
+}
+
 export function CustomerProfilePage({
   customerId,
+  customers = [],
   speechStatus,
   onBack,
   onCustomerChanged,
+  onOpenSmartBill,
 }) {
   const [customer, setCustomer] = useState(null);
   const [balance, setBalance] = useState(null);
@@ -144,11 +152,17 @@ export function CustomerProfilePage({
 
   return (
     <section className="ds-stack" aria-label="Customer Khata Profile">
-      <div className="ds-actions ds-no-print">
+      <div className="ds-row ds-no-print">
         <Button variant="secondary" onClick={onBack}>
           <ArrowLeft size={16} aria-hidden="true" />
           <span>Back to Khata</span>
         </Button>
+        {onOpenSmartBill && customer && (
+          <Button variant="primary" size="sm" onClick={() => onOpenSmartBill(customer.id)}>
+            <Plus size={16} aria-hidden="true" />
+            <span>Add Bill / Entry</span>
+          </Button>
+        )}
       </div>
 
       {error && <StateBanner kind="error" message={error} />}
@@ -206,9 +220,9 @@ export function CustomerProfilePage({
                 )}
 
                 <div className="ds-actions ds-no-print">
-                  {customer.phone && (
+                  {sanitizePhoneForTel(customer.phone) && (
                     <a
-                      href={`tel:${customer.phone}`}
+                      href={`tel:${sanitizePhoneForTel(customer.phone)}`}
                       className="ds-btn ds-btn--secondary ds-btn--sm"
                     >
                       <Phone size={15} aria-hidden="true" />
@@ -253,6 +267,7 @@ export function CustomerProfilePage({
 
           <KhataConversation
             transactions={transactions}
+            customers={customers || (customer ? [customer] : [])}
             pagination={pagination}
             loading={txnLoading}
             onPageChange={setPage}

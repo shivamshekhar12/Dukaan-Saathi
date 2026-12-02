@@ -205,6 +205,145 @@ export function reverseTransaction(
   });
 }
 
+/**
+ * Atomically edits an immutable ledger entry via a linked reversal (preserving
+ * the original entry's occurred_at so historical IST summaries net accurately)
+ * plus a validated replacement entry inside a single SQLite transaction.
+ */
+export function editTransaction(
+  db,
+  storeId,
+  transactionId,
+  {
+    type,
+    customerId = null,
+    amountPaise,
+    description = null,
+    paymentMethod = null,
+    occurredAt = null,
+    idempotencyKey = null,
+  }
+) {
+  if (!TRANSACTION_TYPES.includes(type)) {
+    throw new AppError(400, 'invalid_transaction_type', 'Invalid transaction type');
+  }
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0 || amountPaise > MAX_AMOUNT_PAISE) {
+    throw new AppError(
+      400,
+      'invalid_amount',
+      `amountPaise must be a positive integer up to ${MAX_AMOUNT_PAISE}`
+    );
+  }
+  const needsCustomer = type === 'credit' || type === 'repayment';
+  if (needsCustomer && !customerId) {
+    throw new AppError(400, 'customer_required', `customerId is required for ${type}`);
+  }
+  if (!needsCustomer && customerId) {
+    throw new AppError(400, 'customer_not_allowed', `customerId is not allowed for ${type}`);
+  }
+
+  const normalizedKey = idempotencyKey?.trim() || crypto.randomUUID();
+  const revKey = `${normalizedKey}:rev`;
+  const newKey = `${normalizedKey}:new`;
+
+  return withTransaction(db, () => {
+    const existing = db
+      .prepare('SELECT id FROM transactions WHERE store_id = ? AND idempotency_key = ?')
+      .get(storeId, newKey);
+    if (existing) {
+      return {
+        transaction: getTransactionById(db, storeId, existing.id),
+        created: false,
+      };
+    }
+
+    const original = db
+      .prepare('SELECT * FROM transactions WHERE id = ? AND store_id = ?')
+      .get(transactionId, storeId);
+
+    if (!original) {
+      throw new AppError(404, 'transaction_not_found', 'Transaction not found');
+    }
+    if (original.reverses_id !== null) {
+      throw new AppError(400, 'cannot_reverse_reversal', 'Cannot edit a reversal entry');
+    }
+
+    const existingReversal = db
+      .prepare('SELECT id FROM transactions WHERE reverses_id = ?')
+      .get(original.id);
+    if (existingReversal) {
+      throw new AppError(409, 'already_reversed', 'Transaction has already been reversed or edited');
+    }
+
+    if (customerId) {
+      const customer = db
+        .prepare('SELECT id, archived_at FROM customers WHERE id = ? AND store_id = ?')
+        .get(customerId, storeId);
+      if (!customer) {
+        throw new AppError(404, 'customer_not_found', 'Customer not found in this store');
+      }
+      if (customer.archived_at) {
+        throw new AppError(
+          400,
+          'customer_archived',
+          'Cannot record transactions for an archived customer'
+        );
+      }
+    }
+
+    const now = new Date().toISOString();
+    const revId = crypto.randomUUID();
+    const newId = crypto.randomUUID();
+
+    db.prepare(
+      `INSERT INTO transactions (
+        id, store_id, customer_id, type, amount_paise, description,
+        occurred_at, created_at, reverses_id, idempotency_key
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      revId,
+      storeId,
+      original.customer_id,
+      original.type,
+      original.amount_paise,
+      `[Edited] Reversed original entry (${original.id})`,
+      original.occurred_at,
+      now,
+      original.id,
+      revKey
+    );
+
+    const rawDesc = String(description ?? '').trim();
+    const taggedEdited = /^\[Edited\]/i.test(rawDesc)
+      ? rawDesc
+      : `[Edited] ${rawDesc || 'Corrected Entry'}`;
+    const storedDescription = formatDescriptionWithPaymentMethod(taggedEdited, paymentMethod);
+    const effectiveOccurredAt = occurredAt ? new Date(occurredAt).toISOString() : original.occurred_at;
+
+    db.prepare(
+      `INSERT INTO transactions (
+        id, store_id, customer_id, type, amount_paise, description,
+        occurred_at, created_at, reverses_id, idempotency_key
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+    ).run(
+      newId,
+      storeId,
+      customerId || null,
+      type,
+      amountPaise,
+      storedDescription,
+      effectiveOccurredAt,
+      now,
+      newKey
+    );
+
+    return {
+      transaction: getTransactionById(db, storeId, newId),
+      created: true,
+    };
+  });
+}
+
 export function getTransactionById(db, storeId, transactionId) {
   if (db?.isFirestore) return fsRepos.getTransactionById(db.firestore, storeId, transactionId);
   const row = db

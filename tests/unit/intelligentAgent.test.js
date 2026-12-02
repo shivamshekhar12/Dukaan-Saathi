@@ -10,9 +10,29 @@ const projectRoot = path.resolve(__dirname, '..', '..');
 
 import {
   buildOccurredAtFromDateInput,
+  computeDashboardAnalytics,
   formatIsoToIstDate,
   getTodayIstDate,
 } from '../../client/src/services/dashboardService.js';
+import { extractBillFieldsFromSpeech } from '../../client/src/services/billAssistant.js';
+import {
+  formatIstDateTime,
+  fromIstDateTimeLocalInput,
+  toIstDateTimeLocalInput,
+} from '../../client/src/services/dateTimeUtils.js';
+import {
+  clearMemoryCacheForTesting,
+  enqueueSyncOp,
+  getCachedStoreBundle,
+  getPendingSyncOps,
+  getStoredProfileMeta,
+  isCacheFresh,
+  markSyncOpStatus,
+  mutateCachedStoreBundle,
+  saveStoredProfileMeta,
+  setCachedStoreBundle,
+} from '../../client/src/services/localFirstStore.js';
+import { getTransactionPresentation } from '../../client/src/services/transactionPresentation.js';
 import { parseCommandWithBrowserGemini } from '../../client/src/services/geminiBrowserClient.js';
 import { parseIntelligentCommand } from '../../client/src/services/intelligentAgent.js';
 import {
@@ -467,7 +487,7 @@ test('transaction date helpers preserve real current time for today IST and neve
   ]) {
     const src = fs.readFileSync(path.join(projectRoot, rel), 'utf8');
     assert.doesNotMatch(src, /T12:00:00\.000Z/);
-    assert.match(src, /buildOccurredAtFromDateInput/);
+    assert.match(src, /buildOccurredAtFromDateInput|fromIstDateTimeLocalInput/);
   }
 });
 
@@ -662,4 +682,151 @@ test('customer name hygiene strips pronouns/fillers and normalizes due/repayment
   assert.equal(fiveDays.transaction.customer_id, 'c1');
   assert.equal(fiveDays.transaction.amount_paise, 50000);
   assert.match(fiveDays.transaction.description, /\b5 days\b/);
+});
+
+test('Phase 6 & 8: IST dateTimeUtils handle midnight boundaries, edit timestamp preservation, and unified colour coding', () => {
+  // Midnight boundary: 2026-12-01T18:45:00.000Z is 2026-12-02 00:15 AM IST
+  const lateUtc = '2026-12-01T18:45:00.000Z';
+  assert.equal(formatIsoToIstDate(lateUtc), '2026-12-02');
+  assert.match(formatIstDateTime(lateUtc), /12:15\s*am/i);
+
+  const localInput = toIstDateTimeLocalInput(lateUtc);
+  assert.equal(localInput, '2026-12-02T00:15');
+  assert.equal(fromIstDateTimeLocalInput(localInput), lateUtc);
+
+  // Preserving original transaction timestamp when editing other fields on same IST date
+  const origIso = '2026-11-28T05:10:00.000Z';
+  assert.equal(buildOccurredAtFromDateInput('2026-11-28', origIso), origIso);
+
+  // Colour coding system (green, red, blue, orange, purple, grey)
+  assert.equal(getTransactionPresentation({ type: 'repayment' }).tone, 'green');
+  assert.equal(
+    getTransactionPresentation({ type: 'repayment', description: '[Transfer In] Bank' }).tone,
+    'green'
+  );
+  assert.equal(getTransactionPresentation({ type: 'expense' }).tone, 'red');
+  assert.equal(
+    getTransactionPresentation({ type: 'expense', description: '[Transfer Out] Vendor' }).tone,
+    'red'
+  );
+  assert.equal(getTransactionPresentation({ type: 'sale', paymentMethod: 'upi' }).tone, 'blue');
+  assert.equal(getTransactionPresentation({ type: 'credit' }).tone, 'orange');
+  assert.equal(getTransactionPresentation({ type: 'purchase' }).tone, 'purple');
+  assert.equal(getTransactionPresentation({ type: 'sale', isReversed: true }).tone, 'grey');
+  assert.equal(getTransactionPresentation({ type: 'credit', isReversal: true }).tone, 'grey');
+});
+
+test('Phase 4 & 10 & 11: AI Smart Bill extraction, real analytics aggregation, localFirstStore sync queue, and UI upgrade structure', async () => {
+  // 1. AI Smart Bill filling
+  const fill1 = extractBillFieldsFromSpeech(
+    'Ramesh ne 500 rupaye ka samaan udhaar liya.',
+    MOCK_CUSTOMERS
+  );
+  assert.equal(fill1.fields.optionId, 'credit_sale');
+  assert.equal(fill1.fields.customerId, 'c1');
+  assert.equal(fill1.fields.amountInput, '500');
+  assert.equal(fill1.fields.purchaseStatus, 'purchased');
+  assert.equal(fill1.missingQuestion, null);
+
+  const fill2 = extractBillFieldsFromSpeech(
+    'Ramesh ne 1000 rupaye wapas kar diye.',
+    MOCK_CUSTOMERS
+  );
+  assert.equal(fill2.fields.optionId, 'repayment');
+  assert.equal(fill2.fields.customerId, 'c1');
+  assert.equal(fill2.fields.amountInput, '1000');
+  assert.equal(fill2.missingQuestion, null);
+
+  const missingType = extractBillFieldsFromSpeech('Ramesh ko 500 rupaye', MOCK_CUSTOMERS);
+  assert.equal(missingType.missingField, 'optionId');
+  assert.equal(missingType.missingQuestion, 'Yeh payment udhaar ki hai ya cash sale ki?');
+
+  const missingAmt = extractBillFieldsFromSpeech('Ramesh ne udhaar liya', MOCK_CUSTOMERS);
+  assert.equal(missingAmt.missingField, 'amount');
+  assert.equal(missingAmt.missingQuestion, 'Kitne rupaye ka transaction hai?');
+
+  // 2. Real analytics computed strictly from stored transactions (including reversal netting)
+  const todayIso = new Date().toISOString();
+  const sampleTxs = [
+    { id: 't1', type: 'sale', amountPaise: 40000, description: '[UPI] Sugar', occurredAt: todayIso },
+    { id: 't2', type: 'sale', amountPaise: 20000, description: '[Cash] Rice', occurredAt: todayIso },
+    { id: 't3', type: 'credit', amountPaise: 50000, description: 'Atta', occurredAt: todayIso },
+    { id: 't4', type: 'repayment', amountPaise: 15000, description: 'Wapsi', occurredAt: todayIso },
+    { id: 't5', type: 'expense', amountPaise: 5000, description: 'Tea', occurredAt: todayIso },
+    { id: 't6', type: 'sale', amountPaise: 20000, reversesId: 't2', isReversal: true, occurredAt: todayIso },
+  ];
+  const analytics = computeDashboardAnalytics(sampleTxs, 7);
+  assert.equal(analytics.series.length, 7);
+  assert.equal(analytics.totals.salesPaise, 40000);
+  assert.equal(analytics.totals.upiSalesPaise, 40000);
+  assert.equal(analytics.totals.cashSalesPaise, 0);
+  assert.equal(analytics.totals.creditPaise, 50000);
+  assert.equal(analytics.totals.repaymentPaise, 15000);
+  assert.equal(analytics.totals.expensePaise, 5000);
+
+  // 3. Local-first IndexedDB / memory cache & sync queue lifecycle
+  clearMemoryCacheForTesting();
+  await setCachedStoreBundle('u1', 's1', {
+    customers: [{ id: 'c1', name: 'Ramesh' }],
+    transactions: [{ id: 'tx1', amount_paise: 1000 }],
+  });
+  const cached = await getCachedStoreBundle('u1', 's1');
+  assert.equal(cached.customers.length, 1);
+  assert.equal(isCacheFresh(cached), true);
+
+  await mutateCachedStoreBundle('u1', 's1', (b) => ({
+    ...b,
+    customers: [...b.customers, { id: 'c2', name: 'Suresh' }],
+  }));
+  const afterMut = await getCachedStoreBundle('u1', 's1');
+  assert.equal(afterMut.customers.length, 2);
+
+  await enqueueSyncOp({
+    id: 'op-1',
+    uid: 'u1',
+    storeId: 's1',
+    opType: 'set',
+    docCollection: 'customers',
+    docId: 'c2',
+    payload: { id: 'c2', name: 'Suresh' },
+  });
+  assert.equal((await getPendingSyncOps('u1')).length, 1);
+  await markSyncOpStatus('op-1', 'synced', '', 'u1');
+  assert.equal((await getPendingSyncOps('u1')).length, 0);
+
+  await saveStoredProfileMeta('u1', { name: 'Ramesh Bhai', shopName: 'Verma Mart', phone: '9876543210' });
+  const prof = await getStoredProfileMeta('u1');
+  assert.equal(prof.phone, '9876543210');
+
+  // 4. UI Upgrade structural regression checks (Phases 2, 3, 5, 9)
+  const shellSrc = fs.readFileSync(path.join(projectRoot, 'client/src/layouts/AppShell.jsx'), 'utf8');
+  assert.doesNotMatch(shellSrc, />Sign out</i);
+  assert.match(shellSrc, /ds-nav-mic-fab/);
+  assert.match(shellSrc, /ds-sidebar-mic-btn/);
+
+  const settingsSrc = fs.readFileSync(
+    path.join(projectRoot, 'client/src/features/settings/SettingsView.jsx'),
+    'utf8'
+  );
+  assert.match(settingsSrc, /Edit Profile/);
+  assert.match(settingsSrc, /Confirm Sign Out/);
+  assert.match(settingsSrc, /variant="danger"/);
+
+  const custListSrc = fs.readFileSync(
+    path.join(projectRoot, 'client/src/features/customers/CustomerList.jsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(custListSrc, /Open Khata<\/span>/);
+  assert.match(custListSrc, /ds-customer-card/);
+
+  const khataSrc = fs.readFileSync(
+    path.join(projectRoot, 'client/src/features/ledger/KhataConversation.jsx'),
+    'utf8'
+  );
+  const recentSrc = fs.readFileSync(
+    path.join(projectRoot, 'client/src/features/dashboard/RecentTransactionsList.jsx'),
+    'utf8'
+  );
+  assert.match(khataSrc, /EditTransactionModal/);
+  assert.match(recentSrc, /EditTransactionModal/);
 });

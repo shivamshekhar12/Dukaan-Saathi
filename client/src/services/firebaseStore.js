@@ -4,6 +4,7 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile as firebaseUpdateAuthProfile,
 } from 'firebase/auth';
 import {
   collection,
@@ -15,7 +16,30 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import {
+  compareOccurredAtDesc,
+  formatIsoToIstDate,
+  getTodayIstDate,
+} from './dateTimeUtils.js';
 import { getFirebaseClients } from './firebaseClient.js';
+import {
+  DEFAULT_CACHE_TTL_MS,
+  enqueueSyncOp,
+  getCachedStoreBundle,
+  getPendingSyncOps,
+  getStoredProfileMeta,
+  isCacheFresh,
+  isOfflineLikeError,
+  isOnlineBrowser,
+  markSyncOpStatus,
+  mutateCachedStoreBundle,
+  removeSyncOp,
+  resetSessionSyncState,
+  saveStoredProfileMeta,
+  setActiveLocalUid,
+  setCachedStoreBundle,
+  setSyncInProgress,
+} from './localFirstStore.js';
 
 function newId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -97,6 +121,9 @@ function mapTransaction(tx, customerName = null, isReversed = false) {
   };
 }
 
+const cachedStoreByUid = new Map();
+const inFlightStoreFetches = new Map();
+
 async function requireSessionContext() {
   const clients = await getFirebaseClients();
   if (!clients) throw new Error('Firebase is not initialized');
@@ -109,26 +136,35 @@ async function requireSessionContext() {
     throw err;
   }
   const store = await ensureUserStore(clients.db, user);
+  setActiveLocalUid(user.uid);
   return { ...clients, user, store };
 }
 
 async function ensureUserStore(db, user, preferredStoreName = null) {
+  if (cachedStoreByUid.has(user.uid)) {
+    return cachedStoreByUid.get(user.uid);
+  }
+
+  const profileMeta = await getStoredProfileMeta(user.uid);
   const q = query(collection(db, 'stores'), where('owner_uid', '==', user.uid));
   const snap = await getDocs(q);
   if (!snap.empty) {
     const data = snap.docs[0].data();
-    return {
+    const resolved = {
       id: data.id || snap.docs[0].id,
       name: data.name,
       role: 'owner',
       createdAt: data.created_at,
     };
+    cachedStoreByUid.set(user.uid, resolved);
+    return resolved;
   }
 
   const storeId = newId();
   const now = new Date().toISOString();
   const storeName =
     preferredStoreName ||
+    profileMeta?.shopName ||
     (user.isAnonymous
       ? 'Guest Kirana Store'
       : user.displayName
@@ -153,19 +189,26 @@ async function ensureUserStore(db, user, preferredStoreName = null) {
     updated_at: now,
   });
 
-  return {
+  const createdStore = {
     id: storeId,
     name: storeName,
     role: 'owner',
     createdAt: now,
   };
+  cachedStoreByUid.set(user.uid, createdStore);
+  return createdStore;
 }
 
-function formatUser(user) {
+function formatUser(user, profileMeta = null) {
   return {
     id: user.uid,
-    name: user.displayName || (user.isAnonymous ? 'Guest Shopkeeper' : user.email?.split('@')[0] || 'Shopkeeper'),
+    name:
+      user.displayName ||
+      profileMeta?.name ||
+      (user.isAnonymous ? 'Guest Shopkeeper' : user.email?.split('@')[0] || 'Shopkeeper'),
     email: user.email || `guest-${user.uid.slice(0, 6)}@dukaansaathi.local`,
+    phone: profileMeta?.phone || user.phoneNumber || '',
+    isAnonymous: Boolean(user.isAnonymous),
     createdAt: user.metadata?.creationTime || new Date().toISOString(),
   };
 }
@@ -200,10 +243,14 @@ export const firebaseAuthApi = {
         oauth: { googleEnabled: true },
       };
     }
-    const store = await ensureUserStore(db, user);
+    const [store, profileMeta] = await Promise.all([
+      ensureUserStore(db, user),
+      getStoredProfileMeta(user.uid),
+    ]);
+    setActiveLocalUid(user.uid);
     return {
       authenticated: true,
-      user: formatUser(user),
+      user: formatUser(user, profileMeta),
       store,
       oauth: { googleEnabled: true },
     };
@@ -226,14 +273,18 @@ export const firebaseAuthApi = {
           throw err;
         }
       }
-      const store = await ensureUserStore(
-        db,
-        cred.user,
-        normalized === 'demo@dukaansaathi.in' ? 'Demo Kirana Store' : null
-      );
+      const [store, profileMeta] = await Promise.all([
+        ensureUserStore(
+          db,
+          cred.user,
+          normalized === 'demo@dukaansaathi.in' ? 'Demo Kirana Store' : null
+        ),
+        getStoredProfileMeta(cred.user.uid),
+      ]);
+      setActiveLocalUid(cred.user.uid);
       return {
         authenticated: true,
-        user: formatUser(cred.user),
+        user: formatUser(cred.user, profileMeta),
         store,
         oauth: { googleEnabled: true },
       };
@@ -247,9 +298,11 @@ export const firebaseAuthApi = {
     try {
       const cred = await signInAnonymously(auth);
       const store = await ensureUserStore(db, cred.user, 'Guest Kirana Store');
+      const profileMeta = await getStoredProfileMeta(cred.user.uid);
+      setActiveLocalUid(cred.user.uid);
       return {
         authenticated: true,
-        user: formatUser(cred.user),
+        user: formatUser(cred.user, profileMeta),
         store,
         oauth: { googleEnabled: true },
       };
@@ -262,10 +315,14 @@ export const firebaseAuthApi = {
     const { auth, db, googleProvider } = await getFirebaseClients();
     try {
       const cred = await signInWithPopup(auth, googleProvider);
-      const store = await ensureUserStore(db, cred.user);
+      const [store, profileMeta] = await Promise.all([
+        ensureUserStore(db, cred.user),
+        getStoredProfileMeta(cred.user.uid),
+      ]);
+      setActiveLocalUid(cred.user.uid);
       return {
         authenticated: true,
-        user: formatUser(cred.user),
+        user: formatUser(cred.user, profileMeta),
         store,
         oauth: { googleEnabled: true },
       };
@@ -274,23 +331,222 @@ export const firebaseAuthApi = {
     }
   },
 
+  async updateProfile({ name, shopName, phone }) {
+    const { auth, db, user, store } = await requireSessionContext();
+    const cleanName = String(name || '').trim();
+    const cleanShop = String(shopName || '').trim();
+    const cleanPhone = String(phone || '').trim();
+
+    if (!cleanName) throw new Error('Full name is required');
+    if (!cleanShop) throw new Error('Shop / business name is required');
+
+    if (cleanName !== user.displayName) {
+      await firebaseUpdateAuthProfile(user, { displayName: cleanName });
+    }
+
+    const now = new Date().toISOString();
+    if (cleanShop !== store.name) {
+      await updateDoc(doc(db, 'stores', store.id), {
+        name: cleanShop,
+        updated_at: now,
+      });
+    }
+
+    const updatedStore = { ...store, name: cleanShop };
+    cachedStoreByUid.set(user.uid, updatedStore);
+
+    const profileMeta = await saveStoredProfileMeta(user.uid, {
+      name: cleanName,
+      shopName: cleanShop,
+      phone: cleanPhone,
+    });
+
+    return {
+      user: formatUser(auth.currentUser || user, profileMeta),
+      store: updatedStore,
+    };
+  },
+
   async logout() {
     const { auth } = await getFirebaseClients();
+    const uid = auth.currentUser?.uid;
+    if (uid) cachedStoreByUid.delete(uid);
+    resetSessionSyncState();
     await signOut(auth);
     return { ok: true };
   },
 };
 
-// ---------------- CUSTOMERS & LEDGER ----------------
+// ---------------- LOCAL-FIRST CACHE & SYNC ENGINE ----------------
 
-async function fetchStoreData(db, uid, storeId) {
-  const [custSnap, txSnap] = await Promise.all([
-    getDocs(query(collection(db, 'customers'), where('owner_uid', '==', uid))),
-    getDocs(query(collection(db, 'transactions'), where('owner_uid', '==', uid))),
-  ]);
-  const customers = custSnap.docs.map((d) => d.data()).filter((c) => c.store_id === storeId);
-  const transactions = txSnap.docs.map((d) => d.data()).filter((t) => t.store_id === storeId);
+function mergeQueuedOpsIntoBundle(bundle, pendingOps) {
+  let customers = [...(bundle.customers || [])];
+  let transactions = [...(bundle.transactions || [])];
+
+  for (const op of pendingOps) {
+    if (op.docCollection === 'customers') {
+      const idx = customers.findIndex((c) => c.id === op.docId);
+      if (op.opType === 'set') {
+        if (idx >= 0) customers[idx] = { ...customers[idx], ...op.payload };
+        else customers.push(op.payload);
+      } else if (op.opType === 'update' && idx >= 0) {
+        customers[idx] = { ...customers[idx], ...op.payload };
+      }
+    } else if (op.docCollection === 'transactions') {
+      const exists = transactions.some((t) => t.id === op.docId);
+      if (op.opType === 'set' && !exists) {
+        transactions.push(op.payload);
+      }
+    }
+  }
   return { customers, transactions };
+}
+
+async function fetchStoreData(db, uid, storeId, { forceRefresh = false } = {}) {
+  const cached = await getCachedStoreBundle(uid, storeId);
+  if (!forceRefresh && cached && (isCacheFresh(cached, DEFAULT_CACHE_TTL_MS) || !isOnlineBrowser())) {
+    return {
+      customers: cached.customers || [],
+      transactions: cached.transactions || [],
+    };
+  }
+
+  const key = `${uid}:${storeId}`;
+  if (inFlightStoreFetches.has(key)) {
+    return inFlightStoreFetches.get(key);
+  }
+
+  const promise = (async () => {
+    try {
+      const [custSnap, txSnap, pendingOps] = await Promise.all([
+        getDocs(query(collection(db, 'customers'), where('owner_uid', '==', uid))),
+        getDocs(query(collection(db, 'transactions'), where('owner_uid', '==', uid))),
+        getPendingSyncOps(uid),
+      ]);
+      const remoteCustomers = custSnap.docs
+        .map((d) => d.data())
+        .filter((c) => c.store_id === storeId);
+      const remoteTxs = txSnap.docs
+        .map((d) => d.data())
+        .filter((t) => t.store_id === storeId);
+
+      const merged = mergeQueuedOpsIntoBundle(
+        { customers: remoteCustomers, transactions: remoteTxs },
+        pendingOps
+      );
+      await setCachedStoreBundle(uid, storeId, merged);
+      return merged;
+    } catch (err) {
+      if (cached && isOfflineLikeError(err)) {
+        return {
+          customers: cached.customers || [],
+          transactions: cached.transactions || [],
+        };
+      }
+      throw err;
+    } finally {
+      inFlightStoreFetches.delete(key);
+    }
+  })();
+
+  inFlightStoreFetches.set(key, promise);
+  return promise;
+}
+
+async function applyIncrementalWrite({
+  db,
+  uid,
+  storeId,
+  opType,
+  docCollection,
+  docId,
+  payload,
+  mutateLocal,
+}) {
+  const prevBundle = mutateLocal ? await getCachedStoreBundle(uid, storeId) : null;
+  const op = await enqueueSyncOp({
+    id: `${opType}:${docCollection}:${docId}`,
+    uid,
+    storeId,
+    opType,
+    docCollection,
+    docId,
+    payload,
+  });
+
+  if (mutateLocal) {
+    await mutateCachedStoreBundle(uid, storeId, mutateLocal);
+  }
+
+  if (!isOnlineBrowser()) {
+    return { synced: false, queuedOpId: op.id };
+  }
+
+  try {
+    const targetRef = doc(db, docCollection, docId);
+    if (opType === 'set') {
+      await setDoc(targetRef, payload);
+    } else if (opType === 'update') {
+      await updateDoc(targetRef, payload);
+    }
+    await markSyncOpStatus(op.id, 'synced', '', uid);
+    return { synced: true, queuedOpId: op.id };
+  } catch (err) {
+    if (isOfflineLikeError(err)) {
+      return { synced: false, queuedOpId: op.id };
+    }
+    // Roll back optimistic local cache and remove rejected op on hard server rejection
+    if (prevBundle) {
+      await setCachedStoreBundle(uid, storeId, prevBundle).catch(() => {});
+    }
+    await removeSyncOp(op.id, uid).catch(() => {});
+    throw err;
+  }
+}
+
+export async function flushPendingSync() {
+  if (!isOnlineBrowser()) return { flushed: 0, remaining: 0 };
+  const clients = await getFirebaseClients().catch(() => null);
+  if (!clients) return { flushed: 0, remaining: 0 };
+  await clients.auth.authStateReady();
+  const user = clients.auth.currentUser;
+  if (!user) return { flushed: 0, remaining: 0 };
+
+  const ops = await getPendingSyncOps(user.uid);
+  if (ops.length === 0) return { flushed: 0, remaining: 0 };
+
+  setSyncInProgress(true, user.uid);
+  let flushed = 0;
+  try {
+    for (const op of ops) {
+      try {
+        const ref = doc(clients.db, op.docCollection, op.docId);
+        if (op.opType === 'set') {
+          await setDoc(ref, op.payload);
+        } else if (op.opType === 'update') {
+          await updateDoc(ref, op.payload);
+        }
+        await markSyncOpStatus(op.id, 'synced', '', user.uid);
+        flushed += 1;
+      } catch (err) {
+        if (isOfflineLikeError(err)) {
+          await markSyncOpStatus(op.id, 'pending', 'Waiting for network', user.uid);
+          break;
+        }
+        await markSyncOpStatus(op.id, 'failed', err?.message || 'Sync error', user.uid);
+      }
+    }
+  } finally {
+    setSyncInProgress(false, user.uid);
+  }
+  const remaining = (await getPendingSyncOps(user.uid)).length;
+  return { flushed, remaining };
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('online', () => {
+    flushPendingSync().catch(() => {});
+  });
 }
 
 function getCustomerBalanceFromTxs(txs, customerId) {
@@ -368,20 +624,23 @@ export const firebaseLedgerApi = {
 
   async getCustomer(customerId) {
     const { db, user, store } = await requireSessionContext();
-    const snap = await getDoc(doc(db, 'customers', customerId));
-    if (!snap.exists() || snap.data().owner_uid !== user.uid || snap.data().store_id !== store.id) {
+    const { customers, transactions } = await fetchStoreData(db, user.uid, store.id);
+    const cust = customers.find((c) => c.id === customerId);
+    if (!cust) {
       throw new Error('Customer not found');
     }
-    const { transactions } = await fetchStoreData(db, user.uid, store.id);
     const custTxs = transactions.filter((t) => t.customer_id === customerId);
-    return { customer: mapCustomer(snap.data(), custTxs) };
+    return { customer: mapCustomer(cust, custTxs) };
   },
 
   async createCustomer({ name, phone }) {
     const { db, user, store } = await requireSessionContext();
     const trimmedName = String(name || '').trim();
     const normalizedName = normalizeCustomerName(trimmedName);
+    const cleanedPhone = phone?.trim() || null;
     if (!trimmedName) throw new Error('Customer name is required');
+    if (trimmedName.length > 120) throw new Error('Customer name cannot exceed 120 characters');
+    if (cleanedPhone && cleanedPhone.length > 30) throw new Error('Phone cannot exceed 30 characters');
 
     const { customers } = await fetchStoreData(db, user.uid, store.id);
     if (customers.some((c) => !c.archived_at && c.normalized_name === normalizedName)) {
@@ -396,28 +655,40 @@ export const firebaseLedgerApi = {
       store_id: store.id,
       name: trimmedName,
       normalized_name: normalizedName,
-      phone: phone?.trim() || null,
+      phone: cleanedPhone,
       archived_at: null,
       created_at: now,
       updated_at: now,
     };
-    await setDoc(doc(db, 'customers', id), record);
+    await applyIncrementalWrite({
+      db,
+      uid: user.uid,
+      storeId: store.id,
+      opType: 'set',
+      docCollection: 'customers',
+      docId: id,
+      payload: record,
+      mutateLocal: (b) => ({
+        ...b,
+        customers: [...b.customers, record],
+      }),
+    });
     return { customer: mapCustomer(record, []) };
   },
 
   async updateCustomer(customerId, { name, phone }) {
     const { db, user, store } = await requireSessionContext();
-    const ref = doc(db, 'customers', customerId);
-    const snap = await getDoc(ref);
-    if (!snap.exists() || snap.data().owner_uid !== user.uid || snap.data().store_id !== store.id) {
-      throw new Error('Customer not found');
-    }
-    const cur = snap.data();
+    const { customers, transactions } = await fetchStoreData(db, user.uid, store.id);
+    const cur = customers.find((c) => c.id === customerId);
+    if (!cur) throw new Error('Customer not found');
+
     const nextName = name !== undefined ? name.trim() : cur.name;
+    if (!nextName) throw new Error('Customer name is required');
+    if (nextName.length > 120) throw new Error('Customer name cannot exceed 120 characters');
     const nextNormalized = normalizeCustomerName(nextName);
     const nextPhone = phone !== undefined ? phone?.trim() || null : cur.phone ?? null;
+    if (nextPhone && nextPhone.length > 30) throw new Error('Phone cannot exceed 30 characters');
 
-    const { customers, transactions } = await fetchStoreData(db, user.uid, store.id);
     if (
       !cur.archived_at &&
       customers.some(
@@ -428,13 +699,28 @@ export const firebaseLedgerApi = {
     }
 
     const now = new Date().toISOString();
-    await updateDoc(ref, {
+    const patch = {
       name: nextName,
       normalized_name: nextNormalized,
       phone: nextPhone,
       updated_at: now,
+    };
+    const updated = { ...cur, ...patch };
+
+    await applyIncrementalWrite({
+      db,
+      uid: user.uid,
+      storeId: store.id,
+      opType: 'update',
+      docCollection: 'customers',
+      docId: customerId,
+      payload: patch,
+      mutateLocal: (b) => ({
+        ...b,
+        customers: b.customers.map((c) => (c.id === customerId ? updated : c)),
+      }),
     });
-    const updated = { ...cur, name: nextName, normalized_name: nextNormalized, phone: nextPhone, updated_at: now };
+
     return {
       customer: mapCustomer(
         updated,
@@ -445,28 +731,36 @@ export const firebaseLedgerApi = {
 
   async archiveCustomer(customerId) {
     const { db, user, store } = await requireSessionContext();
-    const ref = doc(db, 'customers', customerId);
-    const snap = await getDoc(ref);
-    if (!snap.exists() || snap.data().owner_uid !== user.uid || snap.data().store_id !== store.id) {
-      throw new Error('Customer not found');
-    }
+    const { customers } = await fetchStoreData(db, user.uid, store.id);
+    const cur = customers.find((c) => c.id === customerId);
+    if (!cur) throw new Error('Customer not found');
+
     const now = new Date().toISOString();
-    await updateDoc(ref, { archived_at: now, updated_at: now });
+    const patch = { archived_at: now, updated_at: now };
+    await applyIncrementalWrite({
+      db,
+      uid: user.uid,
+      storeId: store.id,
+      opType: 'update',
+      docCollection: 'customers',
+      docId: customerId,
+      payload: patch,
+      mutateLocal: (b) => ({
+        ...b,
+        customers: b.customers.map((c) => (c.id === customerId ? { ...c, ...patch } : c)),
+      }),
+    });
     return this.getCustomer(customerId);
   },
 
   async restoreCustomer(customerId) {
     const { db, user, store } = await requireSessionContext();
-    const ref = doc(db, 'customers', customerId);
-    const snap = await getDoc(ref);
-    if (!snap.exists() || snap.data().owner_uid !== user.uid || snap.data().store_id !== store.id) {
-      throw new Error('Customer not found');
-    }
-    const cur = snap.data();
+    const { customers } = await fetchStoreData(db, user.uid, store.id);
+    const cur = customers.find((c) => c.id === customerId);
+    if (!cur) throw new Error('Customer not found');
     if (!cur.archived_at) {
       return this.getCustomer(customerId);
     }
-    const { customers } = await fetchStoreData(db, user.uid, store.id);
     if (
       customers.some(
         (c) => c.id !== customerId && !c.archived_at && c.normalized_name === cur.normalized_name
@@ -475,7 +769,20 @@ export const firebaseLedgerApi = {
       throw new Error(`Cannot restore: another active customer named "${cur.name}" already exists`);
     }
     const now = new Date().toISOString();
-    await updateDoc(ref, { archived_at: null, updated_at: now });
+    const patch = { archived_at: null, updated_at: now };
+    await applyIncrementalWrite({
+      db,
+      uid: user.uid,
+      storeId: store.id,
+      opType: 'update',
+      docCollection: 'customers',
+      docId: customerId,
+      payload: patch,
+      mutateLocal: (b) => ({
+        ...b,
+        customers: b.customers.map((c) => (c.id === customerId ? { ...c, ...patch } : c)),
+      }),
+    });
     return this.getCustomer(customerId);
   },
 
@@ -488,7 +795,7 @@ export const firebaseLedgerApi = {
     const reversedIds = new Set(transactions.filter((t) => t.reverses_id).map((t) => t.reverses_id));
     const custTxs = transactions
       .filter((t) => t.customer_id === customerId)
-      .sort((a, b) => (b.occurred_at || '').localeCompare(a.occurred_at || ''));
+      .sort(compareOccurredAtDesc);
 
     const total = custTxs.length;
     const offset = (page - 1) * limit;
@@ -535,6 +842,9 @@ export const firebaseLedgerApi = {
     if ((type === 'credit' || type === 'repayment') && !customer_id) {
       throw new Error(`Customer is required for ${type} transactions`);
     }
+    if (type !== 'credit' && type !== 'repayment' && customer_id) {
+      throw new Error(`Customer is not allowed for ${type} transactions`);
+    }
 
     const { db, user, store } = await requireSessionContext();
     const { customers, transactions } = await fetchStoreData(db, user.uid, store.id);
@@ -562,10 +872,11 @@ export const firebaseLedgerApi = {
     }
 
     const effectiveMethod = payment_method ?? paymentMethod ?? null;
-    const effectiveDescription = formatDescriptionWithPaymentMethod(
+    const rawDesc = formatDescriptionWithPaymentMethod(
       description,
       type === 'sale' ? effectiveMethod || 'cash' : effectiveMethod
     );
+    const effectiveDescription = rawDesc ? rawDesc.slice(0, 500) : null;
 
     const id = newId();
     const now = new Date().toISOString();
@@ -584,7 +895,19 @@ export const firebaseLedgerApi = {
       idempotency_key: idempotency_key || null,
     };
 
-    await setDoc(doc(db, 'transactions', id), record);
+    await applyIncrementalWrite({
+      db,
+      uid: user.uid,
+      storeId: store.id,
+      opType: 'set',
+      docCollection: 'transactions',
+      docId: id,
+      payload: record,
+      mutateLocal: (b) => ({
+        ...b,
+        transactions: [...b.transactions, record],
+      }),
+    });
     const nextTxs = [...transactions, record];
 
     return {
@@ -594,7 +917,7 @@ export const firebaseLedgerApi = {
     };
   },
 
-  async reverseTransaction(transactionId, { description, idempotency_key }) {
+  async reverseTransaction(transactionId, { description, occurred_at, idempotency_key }) {
     const { db, user, store } = await requireSessionContext();
     const { customers, transactions } = await fetchStoreData(db, user.uid, store.id);
 
@@ -627,17 +950,118 @@ export const firebaseLedgerApi = {
       type: orig.type,
       amount_paise: Number(orig.amount_paise),
       description: description?.trim() || `Reversal of ${orig.id}`,
-      occurred_at: now,
+      occurred_at: occurred_at ? new Date(occurred_at).toISOString() : now,
       created_at: now,
       reverses_id: orig.id,
       idempotency_key: idempotency_key || null,
     };
 
-    await setDoc(doc(db, 'transactions', id), record);
+    await applyIncrementalWrite({
+      db,
+      uid: user.uid,
+      storeId: store.id,
+      opType: 'set',
+      docCollection: 'transactions',
+      docId: id,
+      payload: record,
+      mutateLocal: (b) => ({
+        ...b,
+        transactions: [...b.transactions, record],
+      }),
+    });
     return {
       transaction: mapTransaction(record, record.customer_name, false),
       idempotentReplay: false,
     };
+  },
+
+  async editTransaction(transactionId, {
+    type,
+    customer_id,
+    amount_paise,
+    description,
+    payment_method,
+    paymentMethod,
+    occurred_at,
+    idempotency_key,
+  }) {
+    const validTypes = ['sale', 'credit', 'repayment', 'expense', 'purchase'];
+    const { db, user, store } = await requireSessionContext();
+    const { customers, transactions } = await fetchStoreData(db, user.uid, store.id);
+    const orig = transactions.find((t) => t.id === transactionId && t.store_id === store.id);
+    if (!orig) throw new Error('Transaction not found');
+    if (orig.reverses_id) throw new Error('Cannot edit a reversal transaction');
+    if (transactions.some((t) => t.reverses_id === transactionId)) {
+      throw new Error('Transaction has already been reversed or edited');
+    }
+
+    const nextType = type || orig.type;
+    if (!validTypes.includes(nextType)) {
+      throw new Error('Invalid transaction type');
+    }
+    const nextAmountPaise = Math.trunc(Number(amount_paise ?? orig.amount_paise));
+    if (
+      !Number.isSafeInteger(nextAmountPaise) ||
+      nextAmountPaise <= 0 ||
+      nextAmountPaise > 100_000_000
+    ) {
+      throw new Error('Amount must be a positive integer up to 100,000,000 paise');
+    }
+
+    const needsCustomer = nextType === 'credit' || nextType === 'repayment';
+    const nextCustomerId = needsCustomer ? (customer_id ?? orig.customer_id) : null;
+    if (needsCustomer && !nextCustomerId) {
+      throw new Error(`Customer is required for ${nextType} transactions`);
+    }
+    if (nextCustomerId) {
+      const cust = customers.find((c) => c.id === nextCustomerId);
+      if (!cust) throw new Error('Customer not found');
+      if (cust.archived_at) throw new Error('Cannot create transaction for archived customer');
+    }
+
+    const rawDesc = String(description ?? orig.description ?? '').trim();
+    const editedDesc = (/^\[Edited\]/i.test(rawDesc)
+      ? rawDesc
+      : `[Edited] ${rawDesc || 'Corrected Entry'}`
+    ).slice(0, 480);
+    const baseKey = idempotency_key || newId();
+
+    await this.reverseTransaction(transactionId, {
+      description: `[Edited] Reversed original entry (${orig.id})`,
+      occurred_at: orig.occurred_at,
+      idempotency_key: `${baseKey}:rev`,
+    });
+
+    return this.confirmTransaction({
+      type: nextType,
+      customer_id: nextCustomerId,
+      amount_paise: nextAmountPaise,
+      description: editedDesc,
+      payment_method: payment_method ?? paymentMethod ?? extractPaymentMethod(nextType, rawDesc),
+      occurred_at: occurred_at || orig.occurred_at,
+      idempotency_key: `${baseKey}:new`,
+    });
+  },
+
+  async getAllStoreTransactions({ forceRefresh = false } = {}) {
+    const { db, user, store } = await requireSessionContext();
+    const { customers, transactions } = await fetchStoreData(db, user.uid, store.id, { forceRefresh });
+    const custMap = new Map(customers.map((c) => [c.id, c.name]));
+    const reversedIds = new Set(transactions.filter((t) => t.reverses_id).map((t) => t.reverses_id));
+    return {
+      transactions: [...transactions]
+        .sort(compareOccurredAtDesc)
+        .map((t) =>
+          mapTransaction(t, t.customer_id ? custMap.get(t.customer_id) || null : null, reversedIds.has(t.id))
+        ),
+    };
+  },
+
+  async refreshStoreData() {
+    const { db, user, store } = await requireSessionContext();
+    await flushPendingSync();
+    await fetchStoreData(db, user.uid, store.id, { forceRefresh: true });
+    return { ok: true };
   },
 
   async exportTransactionsCsv() {
@@ -688,18 +1112,11 @@ export const firebaseLedgerApi = {
 
   // ---------------- DASHBOARD ----------------
 
-  async getDailySummary(istDate) {
+  async getDailySummary(istDate, { forceRefresh = false } = {}) {
     const { db, user, store } = await requireSessionContext();
-    const { customers, transactions } = await fetchStoreData(db, user.uid, store.id);
+    const { customers, transactions } = await fetchStoreData(db, user.uid, store.id, { forceRefresh });
 
-    const dateStr =
-      istDate ||
-      new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(new Date());
+    const dateStr = istDate || getTodayIstDate();
 
     const startUtc = new Date(`${dateStr}T00:00:00+05:30`).toISOString();
     const endUtc = new Date(new Date(`${dateStr}T00:00:00+05:30`).getTime() + 86400000).toISOString();
@@ -758,15 +1175,13 @@ export const firebaseLedgerApi = {
     };
   },
 
-  async getRecentTransactions({ page = 1, limit = 20 } = {}) {
+  async getRecentTransactions({ page = 1, limit = 20, forceRefresh = false } = {}) {
     const { db, user, store } = await requireSessionContext();
-    const { customers, transactions } = await fetchStoreData(db, user.uid, store.id);
+    const { customers, transactions } = await fetchStoreData(db, user.uid, store.id, { forceRefresh });
     const custMap = new Map(customers.map((c) => [c.id, c.name]));
     const reversedIds = new Set(transactions.filter((t) => t.reverses_id).map((t) => t.reverses_id));
 
-    const sorted = [...transactions].sort((a, b) =>
-      (b.occurred_at || '').localeCompare(a.occurred_at || '')
-    );
+    const sorted = [...transactions].sort(compareOccurredAtDesc);
     const total = sorted.length;
     const offset = (page - 1) * limit;
     const paged = sorted.slice(offset, offset + limit);

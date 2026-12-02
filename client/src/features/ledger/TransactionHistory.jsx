@@ -1,23 +1,31 @@
 import React, { useState } from 'react';
+import { Pencil, RotateCcw } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 import { formatPaiseToRupees } from '../../services/commandService.js';
+import { formatIstDateTime } from '../../services/dateTimeUtils.js';
+import { getTransactionPresentation } from '../../services/transactionPresentation.js';
 import {
   generateIdempotencyKey,
   transactionService,
 } from '../../services/transactionService.js';
+import { EditTransactionModal } from './EditTransactionModal.jsx';
+import { TransactionTypeIcon } from './TransactionIcon.jsx';
 
 export function TransactionHistory({
   transactions,
+  customers = [],
   pagination,
   loading,
   onPageChange,
   onReversed,
 }) {
   const [reviewingTxn, setReviewingTxn] = useState(null);
+  const [editingTxn, setEditingTxn] = useState(null);
+  const [editNotice, setEditNotice] = useState('');
   const [reason, setReason] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -42,6 +50,7 @@ export function TransactionHistory({
       setReviewingTxn(null);
       setReason('');
       setIdempotencyKey('');
+      setEditNotice('Transaction reversed.');
       await onReversed();
     } catch (err) {
       setError(err?.message || 'Failed to reverse transaction');
@@ -53,6 +62,8 @@ export function TransactionHistory({
   return (
     <Card aria-label="Transaction History" title="Transaction History">
       <div className="ds-stack ds-stack--sm">
+        {editNotice && <StateBanner kind="success" message={editNotice} />}
+
         {loading ? (
           <StateBanner kind="loading" message="Loading transactions..." />
         ) : transactions.length === 0 ? (
@@ -64,34 +75,54 @@ export function TransactionHistory({
           <>
             <ul className="ds-list">
               {transactions.map((txn) => {
-                const canReverse = !txn.isReversal && !txn.isReversed;
+                const canModify = !txn.isReversal && !txn.isReversed;
+                const pres = getTransactionPresentation(txn);
                 return (
-                  <li key={txn.id} className="ds-list-item ds-list-item--col">
+                  <li key={txn.id} className={`ds-list-item ds-list-item--col ${pres.colorClass}`}>
                     <div className="ds-row">
                       <div>
                         <div className="ds-actions">
-                          <strong>{txn.type}</strong>
-                          {txn.isReversal && <Badge tone="warning">Reversal</Badge>}
-                          {txn.isReversed && <Badge tone="error">Reversed</Badge>}
+                          <Badge tone={pres.badgeTone}>
+                            <span className="ds-actions" style={{ gap: '0.25rem' }}>
+                              <TransactionTypeIcon iconKey={pres.iconKey} size={13} />
+                              {pres.label}
+                            </span>
+                          </Badge>
+                          {pres.meta.edited && <Badge tone="neutral">Edited</Badge>}
                         </div>
-                        <div className="ds-muted">
-                          {txn.occurredAt}
-                          {txn.description ? ` — ${txn.description}` : ''}
+                        <div className="ds-muted" style={{ marginTop: '0.2rem' }}>
+                          {formatIstDateTime(txn.occurredAt)} IST
+                          {pres.cleanDescription ? ` — ${pres.cleanDescription}` : ''}
                         </div>
                       </div>
                       <div className="ds-actions">
-                        <span className="ds-amount">
-                          {txn.isReversal ? '-' : ''}
+                        <span className={`ds-amount ds-tx-amount--${pres.tone}`}>
+                          {pres.signPrefix}
                           {formatPaiseToRupees(txn.amountPaise)}
                         </span>
-                        {canReverse && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => startReview(txn)}
-                          >
-                            Reverse
-                          </Button>
+                        {canModify && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Edit transaction ${pres.cleanDescription}`}
+                              onClick={() => {
+                                setEditNotice('');
+                                setEditingTxn(txn);
+                              }}
+                            >
+                              <Pencil size={14} aria-hidden="true" />
+                              <span>Edit</span>
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => startReview(txn)}
+                            >
+                              <RotateCcw size={14} aria-hidden="true" />
+                              <span>Reverse</span>
+                            </Button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -166,6 +197,19 @@ export function TransactionHistory({
           </>
         )}
       </div>
+
+      {editingTxn && (
+        <EditTransactionModal
+          transaction={editingTxn}
+          customers={customers}
+          onClose={() => setEditingTxn(null)}
+          onSaved={async () => {
+            setEditingTxn(null);
+            setEditNotice('Changes saved via audit trail.');
+            await onReversed?.();
+          }}
+        />
+      )}
     </Card>
   );
 }

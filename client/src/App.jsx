@@ -16,6 +16,7 @@ import { CustomersPage } from './pages/CustomersPage.jsx';
 import { authService } from './services/authService.js';
 import { commandService, formatPaiseToRupees } from './services/commandService.js';
 import { getSpeechStatus } from './services/speechService.js';
+import { subscribeSyncStatus } from './services/localFirstStore.js';
 import {
   formatVoiceReply,
   speakVoiceReply,
@@ -49,7 +50,16 @@ export function App() {
   const [commandError, setCommandError] = useState('');
   const [savedNotice, setSavedNotice] = useState(null);
   const [manualOpen, setManualOpen] = useState(false);
+  const [smartBillCustomerId, setSmartBillCustomerId] = useState('');
   const [undoing, setUndoing] = useState(false);
+  const [isVoiceListening, setIsVoiceListening] = useState(false);
+  const [externalMicSignal, setExternalMicSignal] = useState(0);
+  const [syncState, setSyncState] = useState(null);
+
+  useEffect(() => {
+    const unsub = subscribeSyncStatus((snap) => setSyncState(snap));
+    return unsub;
+  }, []);
 
   const loadWorkspaceData = useCallback(() => {
     transactionService
@@ -213,6 +223,27 @@ export function App() {
     setSelectedCustomerId(null);
   }
 
+  function handleMicAction() {
+    if (activeView !== 'commands') {
+      stopVoiceReply();
+      setIsVoiceReplying(false);
+      setActiveView('commands');
+      setSelectedCustomerId(null);
+      setTimeout(() => setExternalMicSignal((n) => n + 1), 60);
+    } else {
+      setExternalMicSignal((n) => n + 1);
+    }
+  }
+
+  async function handleSyncNow() {
+    try {
+      await transactionService.refreshStoreData();
+      loadWorkspaceData();
+    } catch {
+      // Ignore sync retry failure when still offline
+    }
+  }
+
   if (auth.loading) {
     return (
       <AuthLayout>
@@ -266,8 +297,11 @@ export function App() {
       user={auth.user}
       store={auth.store}
       activeView={activeView}
+      isListening={isVoiceListening}
+      syncState={syncState}
       onSelectView={handleSelectView}
-      onLogout={handleLogout}
+      onMicAction={handleMicAction}
+      onSyncNow={handleSyncNow}
     >
       {authError && <StateBanner kind="error" message={authError} />}
 
@@ -278,22 +312,42 @@ export function App() {
           health={health}
           speechStatus={speechStatus}
           onStatusUpdated={setSpeechStatus}
+          onProfileUpdated={(res) => {
+            setAuth((prev) => ({
+              ...prev,
+              user: res?.user || prev.user,
+              store: res?.store || prev.store,
+            }));
+          }}
           onLogout={handleLogout}
         />
       ) : activeView === 'dashboard' ? (
-        <DashboardView customers={customers} speechStatus={speechStatus} />
+        <DashboardView
+          customers={customers}
+          speechStatus={speechStatus}
+          onDataChanged={loadWorkspaceData}
+        />
       ) : activeView === 'customers' ? (
         selectedCustomerId ? (
           <CustomerProfilePage
             customerId={selectedCustomerId}
+            customers={customers}
             speechStatus={speechStatus}
             onBack={() => setSelectedCustomerId(null)}
             onCustomerChanged={loadWorkspaceData}
+            onOpenSmartBill={(cid) => {
+              setSmartBillCustomerId(cid || '');
+              setManualOpen(true);
+            }}
           />
         ) : (
           <CustomersPage
             onSelectCustomer={(id) => setSelectedCustomerId(id)}
             onCustomersChanged={loadWorkspaceData}
+            onOpenSmartBill={(cid) => {
+              setSmartBillCustomerId(cid || '');
+              setManualOpen(true);
+            }}
           />
         )
       ) : (
@@ -305,7 +359,13 @@ export function App() {
                 Add customers, record udhaar/sales, check balances, undo entries, or control the app by voice.
               </p>
             </div>
-            <Button variant="primary" onClick={() => setManualOpen(true)}>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setSmartBillCustomerId('');
+                setManualOpen(true);
+              }}
+            >
               <Plus size={18} aria-hidden="true" />
               <span>Add Transaction</span>
             </Button>
@@ -314,6 +374,8 @@ export function App() {
           <VoiceControls
             language={speechStatus?.language || 'hi'}
             assistantState={assistantState}
+            externalMicSignal={externalMicSignal}
+            onListeningStateChange={setIsVoiceListening}
             onParsed={handleParsed}
             onError={(err) => setCommandError(err?.message || 'Failed to parse transcript')}
           />
@@ -398,7 +460,10 @@ export function App() {
               setSelectedCustomerId(custId);
               setActiveView('customers');
             }}
-            onOpenManualModal={() => setManualOpen(true)}
+            onOpenManualModal={() => {
+              setSmartBillCustomerId('');
+              setManualOpen(true);
+            }}
             onWorkspaceChanged={loadWorkspaceData}
             onSpeechSettingsChanged={setSpeechStatus}
             onRunCommand={async (cmdText) => {
@@ -410,16 +475,22 @@ export function App() {
               }
             }}
           />
-
-          <ManualTransactionModal
-            open={manualOpen}
-            customers={customers}
-            speechStatus={speechStatus}
-            onConfirmed={handleConfirmed}
-            onClose={() => setManualOpen(false)}
-          />
         </section>
       )}
+
+      <ManualTransactionModal
+        open={manualOpen}
+        customers={customers}
+        speechStatus={speechStatus}
+        initialCustomerId={smartBillCustomerId}
+        onConfirmed={(saved) => {
+          handleConfirmed(saved);
+        }}
+        onClose={() => {
+          setManualOpen(false);
+          setSmartBillCustomerId('');
+        }}
+      />
     </AppShell>
   );
 }

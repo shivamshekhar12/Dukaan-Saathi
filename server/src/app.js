@@ -8,6 +8,7 @@ import { createGeminiClient } from './ai/gemini.client.js';
 import { createGeminiTtsClient } from './ai/gemini.tts.js';
 import { createRequireAuth } from './middleware/auth.js';
 import { AppError, errorHandler } from './middleware/errorHandler.js';
+import { createRateLimiter } from './middleware/rateLimit.js';
 import { createStoreContext } from './middleware/storeContext.js';
 import { createAuthRoutes } from './routes/auth.routes.js';
 import { createCommandsRoutes } from './routes/commands.routes.js';
@@ -61,6 +62,12 @@ export function createApp({
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Pragma', 'no-cache');
+    next();
+  });
+
   app.use('/api/health', createHealthRoutes());
 
   if (db) {
@@ -68,12 +75,30 @@ export function createApp({
 
     const requireAuth = createRequireAuth(db);
     const requireStoreContext = createStoreContext(db);
+    const storeWriteRateLimiter = createRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      max: 300,
+      keyGenerator: (req) => `${req.storeId}:${req.user?.id || req.ip}`,
+    });
+    const exportRateLimiter = createRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      max: 30,
+      keyGenerator: (req) => `${req.storeId}:${req.user?.id || req.ip}`,
+    });
+
     app.use('/api/settings', requireAuth, requireStoreContext, createSettingsRoutes({ db }));
-    app.use('/api/customers', requireAuth, requireStoreContext, createCustomersRoutes({ db }));
+    app.use(
+      '/api/customers',
+      requireAuth,
+      requireStoreContext,
+      storeWriteRateLimiter,
+      createCustomersRoutes({ db })
+    );
     app.use(
       '/api/transactions',
       requireAuth,
       requireStoreContext,
+      storeWriteRateLimiter,
       createTransactionsRoutes({ db })
     );
 
@@ -84,7 +109,13 @@ export function createApp({
       requireStoreContext,
       createCommandsRoutes({ db, geminiClient: resolvedGeminiClient })
     );
-    app.use('/api/export', requireAuth, requireStoreContext, createExportRoutes({ db }));
+    app.use(
+      '/api/export',
+      requireAuth,
+      requireStoreContext,
+      exportRateLimiter,
+      createExportRoutes({ db })
+    );
 
     const resolvedVoiceProvider = voiceProvider || createVoiceProvider(config);
     app.use(

@@ -5,16 +5,12 @@ import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 import { formatPaiseToRupees } from '../../services/commandService.js';
+import { formatIstShortDate } from '../../services/dateTimeUtils.js';
 
-function formatShortDate(iso) {
-  if (!iso) return 'No transactions yet';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return d.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
+function sanitizePhoneForTel(phone) {
+  const cleaned = String(phone || '').replace(/[^\d+]/g, '');
+  const digitsOnly = cleaned.replace(/\D/g, '');
+  return digitsOnly.length >= 7 ? cleaned : null;
 }
 
 export function CustomerList({
@@ -85,9 +81,9 @@ export function CustomerList({
               {visibleCustomers.map((cust) => {
                 const owesMoney = cust.balancePaise > 0;
                 const statusTone = cust.archivedAt
-                  ? 'warning'
+                  ? 'neutral'
                   : owesMoney
-                    ? 'error'
+                    ? 'warning'
                     : 'success';
                 const statusLabel = cust.archivedAt
                   ? 'Archived'
@@ -96,7 +92,20 @@ export function CustomerList({
                     : 'Settled';
 
                 return (
-                  <li key={cust.id} className="ds-list-item">
+                  <li
+                    key={cust.id}
+                    className="ds-list-item ds-customer-card"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Open Khata for ${cust.name}, balance ${formatPaiseToRupees(cust.balancePaise)}`}
+                    onClick={() => onSelectCustomer(cust.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectCustomer(cust.id);
+                      }
+                    }}
+                  >
                     <div>
                       <div className="ds-actions">
                         <strong>{cust.name}</strong>
@@ -109,24 +118,32 @@ export function CustomerList({
                             {cust.phone}
                           </span>
                         )}
-                        <span>Last activity: {formatShortDate(cust.lastTransactionAt)}</span>
+                        <span>
+                          Last activity:{' '}
+                          {cust.lastTransactionAt
+                            ? formatIstShortDate(cust.lastTransactionAt)
+                            : 'No transactions yet'}
+                        </span>
                       </div>
                     </div>
 
                     <div className="ds-actions">
+                      {sanitizePhoneForTel(cust.phone) && (
+                        <a
+                          href={`tel:${sanitizePhoneForTel(cust.phone)}`}
+                          className="ds-btn ds-btn--ghost ds-btn--sm"
+                          aria-label={`Call ${cust.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Phone size={15} aria-hidden="true" />
+                        </a>
+                      )}
                       <span
-                        className={`ds-amount ${owesMoney ? 'ds-amount--credit' : 'ds-amount--repayment'}`}
+                        className={`ds-amount ${owesMoney ? 'ds-tx-amount--orange' : 'ds-tx-amount--green'}`}
                       >
                         {formatPaiseToRupees(cust.balancePaise)}
                       </span>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => onSelectCustomer(cust.id)}
-                      >
-                        <span>Open Khata</span>
-                        <ChevronRight size={16} aria-hidden="true" />
-                      </Button>
+                      <ChevronRight size={18} color="var(--ds-text-muted)" aria-hidden="true" />
                     </div>
                   </li>
                 );

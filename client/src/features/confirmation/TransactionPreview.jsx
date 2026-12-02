@@ -11,8 +11,10 @@ import {
 import {
   buildOccurredAtFromDateInput,
   formatIsoToIstDate,
+  formatIstDateTime,
   getTodayIstDate,
-} from '../../services/dashboardService.js';
+} from '../../services/dateTimeUtils.js';
+import { getTransactionPresentation } from '../../services/transactionPresentation.js';
 
 const TYPE_LABELS = {
   credit: 'Credit Sale (Udhaar)',
@@ -188,14 +190,15 @@ export function TransactionPreview({
       draft.customer_id ||
       'Unknown customer'
     : 'Store-level (No customer)';
-  const displayDate = draft.occurred_at ? formatIsoToIstDate(draft.occurred_at) : getTodayIstDate();
+  const displayDate = draft.occurred_at ? formatIstDateTime(draft.occurred_at) : getTodayIstDate();
+  const pres = getTransactionPresentation(draft);
 
   return (
     <div className="ds-stack ds-stack--sm" aria-label="Transaction Preview">
       <div className="ds-row">
         <h3 className="ds-card-title">Confirm Transaction Preview</h3>
-        <Badge tone={TYPE_TONES[draft.type] || 'neutral'}>
-          {TYPE_LABELS[draft.type] || draft.type}
+        <Badge tone={pres.badgeTone || TYPE_TONES[draft.type] || 'neutral'}>
+          {pres.label || TYPE_LABELS[draft.type] || draft.type}
         </Badge>
       </div>
 

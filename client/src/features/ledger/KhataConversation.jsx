@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { Pencil, RotateCcw } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
@@ -7,26 +7,25 @@ import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 import { formatPaiseToRupees } from '../../services/commandService.js';
 import {
+  formatIsoToIstDate,
+  formatIstTime,
+  getTodayIstDate,
+} from '../../services/dateTimeUtils.js';
+import { getTransactionPresentation } from '../../services/transactionPresentation.js';
+import {
   generateIdempotencyKey,
   transactionService,
 } from '../../services/transactionService.js';
-
-function getDateKey(iso) {
-  if (!iso) return 'Unknown Date';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-}
+import { EditTransactionModal } from './EditTransactionModal.jsx';
+import { TransactionTypeIcon } from './TransactionIcon.jsx';
 
 function formatDateSeparator(dateKey) {
-  const todayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  const yesterday = new Date(Date.now() - 86400000).toLocaleDateString('en-CA', {
-    timeZone: 'Asia/Kolkata',
-  });
+  const todayKey = getTodayIstDate();
+  const yesterday = formatIsoToIstDate(new Date(Date.now() - 86400000));
   if (dateKey === todayKey) return 'Today';
   if (dateKey === yesterday) return 'Yesterday';
 
-  const d = new Date(`${dateKey}T12:00:00Z`);
+  const d = new Date(`${dateKey}T12:00:00+05:30`);
   if (Number.isNaN(d.getTime())) return dateKey;
   return d.toLocaleDateString('en-IN', {
     day: 'numeric',
@@ -36,24 +35,9 @@ function formatDateSeparator(dateKey) {
   });
 }
 
-function formatTime(iso) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('en-IN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Asia/Kolkata',
-  });
-}
-
-function cleanDisplayDescription(desc) {
-  if (!desc) return 'General Items';
-  return desc.replace(/^\[(UPI|Cash)\]\s*/i, '').trim() || 'General Items';
-}
-
 export function KhataConversation({
   transactions,
+  customers = [],
   pagination,
   loading,
   onPageChange,
@@ -62,6 +46,8 @@ export function KhataConversation({
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [reviewingTxn, setReviewingTxn] = useState(null);
+  const [editingTxn, setEditingTxn] = useState(null);
+  const [editNotice, setEditNotice] = useState('');
   const [reason, setReason] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -86,6 +72,7 @@ export function KhataConversation({
       setReviewingTxn(null);
       setReason('');
       setIdempotencyKey('');
+      setEditNotice('Transaction reversed cleanly with linked audit entry.');
       await onReversed();
     } catch (err) {
       setError(err?.message || 'Failed to reverse transaction');
@@ -109,7 +96,7 @@ export function KhataConversation({
     const ordered = [...filtered].reverse();
     const groups = [];
     for (const txn of ordered) {
-      const key = getDateKey(txn.occurredAt);
+      const key = formatIsoToIstDate(txn.occurredAt) || 'Unknown Date';
       let lastGroup = groups[groups.length - 1];
       if (!lastGroup || lastGroup.dateKey !== key) {
         lastGroup = { dateKey: key, label: formatDateSeparator(key), items: [] };
@@ -124,9 +111,11 @@ export function KhataConversation({
     <Card
       aria-label="Customer Khata History"
       title="Khata Transaction History"
-      subtitle="Left (Green): Repayment received from customer · Right (Red): Udhaar given to customer"
+      subtitle="Green: Repayment / Transfer In · Orange: Udhaar Given · Blue: Sales · Purple: Purchase · Grey: Reversed"
     >
       <div className="ds-stack">
+        {editNotice && <StateBanner kind="success" message={editNotice} />}
+
         <div className="ds-toolbar ds-no-print">
           <div className="ds-toolbar-grow">
             <input
@@ -172,56 +161,72 @@ export function KhataConversation({
 
                 <div className="ds-chat-list">
                   {group.items.map((txn) => {
-                    const isRepayment = txn.type === 'repayment';
-                    const sideClass = isRepayment ? 'ds-chat-row--left' : 'ds-chat-row--right';
-                    const bubbleClass = isRepayment
-                      ? 'ds-chat-bubble--repayment'
-                      : 'ds-chat-bubble--credit';
-                    const amountClass = isRepayment
-                      ? 'ds-amount--repayment'
-                      : 'ds-amount--credit';
-                    const canReverse = !txn.isReversal && !txn.isReversed;
+                    const isLeft = txn.type === 'repayment';
+                    const sideClass = isLeft ? 'ds-chat-row--left' : 'ds-chat-row--right';
+                    const pres = getTransactionPresentation(txn);
+                    const canModify = !txn.isReversal && !txn.isReversed;
 
                     return (
                       <div key={txn.id} className={`ds-chat-row ${sideClass}`}>
-                        <div className={`ds-chat-bubble ${bubbleClass}`}>
+                        <div className={`ds-chat-bubble ${pres.colorClass}`}>
                           <div className="ds-row">
                             <span
-                              className={`ds-amount ${amountClass}`}
+                              className={`ds-amount ds-tx-amount--${pres.tone}`}
                               style={{ fontSize: 'var(--ds-text-lg)' }}
                             >
-                              {txn.isReversal ? '-' : ''}
+                              {pres.signPrefix}
                               {formatPaiseToRupees(txn.amountPaise)}
                             </span>
                             <div className="ds-actions">
-                              <Badge tone={isRepayment ? 'success' : 'error'}>
-                                {isRepayment ? 'Received' : 'Udhaar Given'}
+                              <Badge tone={pres.badgeTone}>
+                                <span className="ds-actions" style={{ gap: '0.25rem' }}>
+                                  <TransactionTypeIcon iconKey={pres.iconKey} size={13} />
+                                  {pres.label}
+                                </span>
                               </Badge>
                               {txn.paymentMethod && (
                                 <Badge tone="info">{txn.paymentMethod.toUpperCase()}</Badge>
                               )}
-                              {txn.isReversal && <Badge tone="warning">Reversal</Badge>}
-                              {txn.isReversed && <Badge tone="neutral">Reversed</Badge>}
+                              {pres.meta.edited && <Badge tone="neutral">Edited</Badge>}
+                              {pres.meta.purchaseStatus === 'purchased' && (
+                                <Badge tone="purple">Purchased</Badge>
+                              )}
+                              {pres.meta.quantity && (
+                                <Badge tone="neutral">Qty: {pres.meta.quantity}</Badge>
+                              )}
                             </div>
                           </div>
 
-                          <div>{cleanDisplayDescription(txn.description)}</div>
+                          <div>{pres.cleanDescription}</div>
 
                           <div className="ds-row">
                             <span className="ds-chat-meta">
-                              {group.dateKey} &middot; {formatTime(txn.occurredAt)}
+                              {group.dateKey} &middot; {formatIstTime(txn.occurredAt)} IST
                             </span>
 
-                            {canReverse && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="ds-no-print"
-                                onClick={() => startReview(txn)}
-                              >
-                                <RotateCcw size={14} aria-hidden="true" />
-                                <span>Reverse</span>
-                              </Button>
+                            {canModify && (
+                              <div className="ds-actions ds-no-print">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`Edit transaction ${pres.cleanDescription}`}
+                                  onClick={() => {
+                                    setEditNotice('');
+                                    setEditingTxn(txn);
+                                  }}
+                                >
+                                  <Pencil size={14} aria-hidden="true" />
+                                  <span>Edit</span>
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => startReview(txn)}
+                                >
+                                  <RotateCcw size={14} aria-hidden="true" />
+                                  <span>Reverse</span>
+                                </Button>
+                              </div>
                             )}
                           </div>
 
@@ -301,6 +306,19 @@ export function KhataConversation({
           </div>
         )}
       </div>
+
+      {editingTxn && (
+        <EditTransactionModal
+          transaction={editingTxn}
+          customers={customers}
+          onClose={() => setEditingTxn(null)}
+          onSaved={async () => {
+            setEditingTxn(null);
+            setEditNotice('Transaction updated via audit trail and balances recalculated.');
+            await onReversed?.();
+          }}
+        />
+      )}
     </Card>
   );
 }

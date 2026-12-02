@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import {
+  editTransaction,
+  getCustomerBalance,
   getTransactionById,
   listTransactions,
   reverseTransaction,
@@ -74,6 +76,37 @@ export function createTransactionsRoutes({ db }) {
           payload
         );
         return res.status(created ? 201 : 200).json({ transaction, idempotentReplay: !created });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/:id/edit',
+    requireCsrf,
+    validateBody(CreateTransactionSchema),
+    async (req, res, next) => {
+      try {
+        const headerKey = req.get('idempotency-key');
+        const payload = {
+          ...req.validatedBody,
+          idempotencyKey: req.validatedBody.idempotencyKey || headerKey || null,
+        };
+        const { transaction, created } = await editTransaction(
+          db,
+          req.storeId,
+          req.params.id,
+          payload
+        );
+        const customerBalance = transaction.customerId
+          ? getCustomerBalance(db, req.storeId, transaction.customerId)
+          : null;
+        return res.status(created ? 201 : 200).json({
+          transaction,
+          idempotentReplay: !created,
+          customerBalance,
+        });
       } catch (err) {
         return next(err);
       }

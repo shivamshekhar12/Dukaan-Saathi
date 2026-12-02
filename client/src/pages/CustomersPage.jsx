@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { Button } from '../components/Button.jsx';
 import { Card } from '../components/Card.jsx';
 import { StateBanner } from '../components/StateBanner.jsx';
 import { ContactImportButton } from '../features/customers/ContactImportButton.jsx';
@@ -7,7 +9,7 @@ import { CustomerList } from '../features/customers/CustomerList.jsx';
 import { ExportTransactionsButton } from '../features/export/ExportTransactionsButton.jsx';
 import { transactionService } from '../services/transactionService.js';
 
-export function CustomersPage({ onSelectCustomer, onCustomersChanged }) {
+export function CustomersPage({ onSelectCustomer, onCustomersChanged, onOpenSmartBill }) {
   const [customers, setCustomers] = useState([]);
   const [pagination, setPagination] = useState(null);
   const [search, setSearch] = useState('');
@@ -58,7 +60,15 @@ export function CustomersPage({ onSelectCustomer, onCustomersChanged }) {
             Track customer udhaar, repayments, phone contacts, and ledger statements.
           </p>
         </div>
-        <ExportTransactionsButton />
+        <div className="ds-actions">
+          {onOpenSmartBill && (
+            <Button variant="primary" size="sm" onClick={() => onOpenSmartBill('')}>
+              <Plus size={16} aria-hidden="true" />
+              <span>Add Bill</span>
+            </Button>
+          )}
+          <ExportTransactionsButton />
+        </div>
       </div>
 
       <Card

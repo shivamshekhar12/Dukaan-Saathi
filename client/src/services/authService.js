@@ -68,5 +68,12 @@ export const authService = {
       : authRequest('/api/auth/logout', {
           method: 'POST',
         }),
+  updateProfile: (payload) =>
+    IS_FIREBASE_MODE
+      ? firebaseAuthApi.updateProfile(payload)
+      : authRequest('/api/auth/profile', {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }),
   getGoogleAuthUrl: () => '/api/auth/google',
 };
