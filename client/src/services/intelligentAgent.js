@@ -36,6 +36,24 @@ function titleCaseName(name) {
     .join(' ');
 }
 
+function normalizedForStock(raw) {
+  const clean = normalizeUnicodeDigits(String(raw || '')).trim();
+  if (!/\b(?:stock|packet|packets|pkt|kg|kilo|ltr|litre|box)\b/i.test(clean)) return null;
+  if (!/\b(?:add|jodo|daalo|aaye|aaya|stock mein)\b/i.test(clean)) return null;
+  if (/\b(?:udhaar|udhar|credit|repayment|wapas|diya|liya)\b/i.test(clean)) return null;
+  const qtyMatch = clean.match(/\b(\d+(?:\.\d+)?)\s*(packet|packets|pkt|kg|kilo|g|ltr|litre|box|pcs|piece|pieces)?\b/i);
+  if (!qtyMatch) return null;
+  const qty = Number(qtyMatch[1]);
+  const unit = (qtyMatch[2] || 'pcs').toLowerCase().replace(/^packets?$/, 'pkt').replace(/^pieces?$/, 'pcs').replace(/^kilo$/, 'kg');
+  const productName = clean
+    .replace(qtyMatch[0], ' ')
+    .replace(/\b(?:stock|mein|me|add|karo|kardo|jodo|daalo|aaye|hain|hai|ka|ke|ki)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!productName) return null;
+  return { qty, unit, productName: titleCaseName(productName) };
+}
+
 function parseAddCustomerCommand(text) {
   const normalized = normalizeUnicodeDigits(text).trim();
   const isAddVerb =
@@ -102,7 +120,15 @@ function parseNavigationCommand(text) {
   if (/\b(?:add transaction|manual transaction|new bill|bill form)\b.*\b(?:open|kholo|show|dikhao)\b|\b(?:open|kholo)\b.*\b(?:add transaction|manual form|bill form)\b/.test(t)) {
     return { target: 'manual_modal', label: 'Manual Transaction Form' };
   }
-  if (/\b(?:open|go to|show|kholo|dikhao|jao)\b.*\b(?:dashboard|summary|home)\b|\b(?:dashboard|settings|khata|speak)\s+(?:kholo|dikhao|open)\b/.test(t)) {
+  if (/\b(?:open|go to|show|kholo|dikhao|jao)\b.*\b(?:dashboard|summary|home|cashbook|galla|inventory|stock|suppliers?|collections?|reports?|staff|tools|help|sales|purchases|billing|settings|khata|speak)\b|\b(?:dashboard|settings|khata|speak|cashbook|galla|inventory|stock|suppliers?|collections?|reports?|staff|tools|sales|purchases)\s+(?:kholo|dikhao|open)\b/.test(t)) {
+    if (/\b(?:cashbook|galla)\b/.test(t)) return { target: 'cashbook', label: 'Cashbook' };
+    if (/\b(?:inventory|stock)\b/.test(t)) return { target: 'inventory', label: 'Inventory' };
+    if (/\bsuppliers?\b/.test(t)) return { target: 'suppliers', label: 'Suppliers' };
+    if (/\bcollections?\b/.test(t)) return { target: 'collections', label: 'Collections' };
+    if (/\breports?\b/.test(t)) return { target: 'reports', label: 'Reports' };
+    if (/\bstaff\b/.test(t)) return { target: 'staff', label: 'Staff' };
+    if (/\b(?:tools|help|calculator)\b/.test(t)) return { target: 'tools', label: 'Tools & Help' };
+    if (/\b(?:sales|purchases|billing)\b/.test(t)) return { target: 'billing', label: 'Sales & Bills' };
     if (/\bdashboard\b/.test(t)) return { target: 'dashboard', label: 'Dashboard' };
     if (/\bsettings?\b/.test(t)) return { target: 'settings', label: 'Settings' };
     if (/\b(?:speak|home|mic)\b/.test(t)) return { target: 'commands', label: 'Speak (Home)' };
@@ -239,16 +265,19 @@ export async function parseIntelligentCommand(
     };
   }
 
-  // 6. Outstanding udhaar / Who owes me money?
+  // 6. Outstanding udhaar / Who owes me money? / Collection filters ("1000 se zyada udhaar wale" / "payment due")
+  const overThresholdMatch = lower.match(/(\d+)\s*(?:rupaye|rs|₹)?\s*se\s*(?:zyada|jyada|upar|above|more)/i);
   if (
-    /\b(?:who owes|kis kis ka|kiska kiska|sabse zyada|top debtors|pending udhaar|total udhaar|total baaki|udhaar list|baaki list|owe me)\b/i.test(
+    overThresholdMatch ||
+    /\b(?:who owes|kis kis ka|kiska kiska|sabse zyada|top debtors|pending udhaar|total udhaar|total baaki|udhaar list|baaki list|owe me|payment due|kin customers ka payment due)\b/i.test(
       lower
     ) ||
     /(?:किस किस का|सबसे ज्यादा उधार|कितना उधार बाकी)/u.test(text)
   ) {
+    const minPaise = overThresholdMatch ? Number(overThresholdMatch[1]) * 100 : 0;
     const res = await listCustomers({ includeArchived: false, limit: 100 });
     const owing = (res.customers || [])
-      .filter((c) => Number(c.balancePaise || 0) > 0)
+      .filter((c) => Number(c.balancePaise || 0) > minPaise)
       .sort((a, b) => Number(b.balancePaise) - Number(a.balancePaise));
     const totalPaise = owing.reduce((acc, c) => acc + Number(c.balancePaise || 0), 0);
     return {
@@ -259,6 +288,36 @@ export async function parseIntelligentCommand(
         customers: owing,
         totalPaise,
       },
+    };
+  }
+
+  // 6b. Cash in hand voice query ("cash in hand kitna hai?")
+  if (/\b(?:cash in hand|galla|galle mein|galle me)\b.*\b(?:kitna|balance|total|batao|check)\b|\b(?:kitna cash)\b/i.test(lower)) {
+    return {
+      intent: 'agent_action',
+      status: 'ready',
+      action: { type: 'navigate', target: 'cashbook', label: 'Cashbook (Cash in Hand)' },
+    };
+  }
+
+  // 6c. Stock / Inventory voice command ("10 packet Maggi stock mein add karo" / "kaun se products kam bache hain?")
+  const stockAddMatch = normalizedForStock(text);
+  if (stockAddMatch) {
+    return {
+      intent: 'agent_action',
+      status: 'needs_confirmation',
+      action: {
+        type: 'add_stock',
+        ...stockAddMatch,
+      },
+      summary: `${stockAddMatch.qty} ${stockAddMatch.unit} "${stockAddMatch.productName}" stock mein add karne ke liye ready hai.`,
+    };
+  }
+  if (/\b(?:kam bache|low stock|out of stock|stock kitna|inventory check)\b/i.test(lower)) {
+    return {
+      intent: 'agent_action',
+      status: 'ready',
+      action: { type: 'navigate', target: 'inventory', label: 'Inventory & Low Stock Alerts' },
     };
   }
 

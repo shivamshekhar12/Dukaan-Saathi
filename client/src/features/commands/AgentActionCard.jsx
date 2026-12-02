@@ -16,6 +16,11 @@ import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import {
+  loadBusinessData,
+  recordStockMovement,
+  saveProduct,
+} from '../../services/businessStore.js';
 import { formatPaiseToRupees } from '../../services/commandService.js';
 import { updateSpeechSettings } from '../../services/speechService.js';
 import {
@@ -44,6 +49,8 @@ const HELP_EXAMPLES = [
 
 export function AgentActionCard({
   result,
+  user = null,
+  store = null,
   speechStatus,
   voiceReplyMeta,
   onVoiceReplyState,
@@ -655,6 +662,64 @@ export function AgentActionCard({
               </div>
             </>
           )}
+        </div>
+      </Card>
+    );
+  }
+
+  if (action.type === 'add_stock') {
+    async function handleConfirmAddStock() {
+      if (submitting) return;
+      setSubmitting(true);
+      setError('');
+      try {
+        const biz = await loadBusinessData(user?.id, store?.id);
+        const targetNorm = String(action.productName || '').trim().toLowerCase();
+        let prod = (biz.products || []).find(
+          (p) => !p.archivedAt && String(p.name || '').trim().toLowerCase() === targetNorm
+        );
+        if (!prod) {
+          prod = await saveProduct(user?.id, store?.id, {
+            name: action.productName,
+            unit: action.unit || 'pcs',
+            currentStock: 0,
+            lowStockThreshold: 5,
+          });
+        }
+        await recordStockMovement(user?.id, store?.id, {
+          productId: prod.id,
+          direction: 'in',
+          qty: action.qty,
+          notes: 'Added via voice assistant',
+        });
+        setDoneBanner(`Added ${action.qty} ${action.unit || prod.unit} of "${prod.name}" to inventory.`);
+      } catch (err) {
+        setError(err?.message || 'Could not update inventory stock');
+      } finally {
+        setSubmitting(false);
+      }
+    }
+
+    return (
+      <Card title="Add Inventory Stock" subtitle={result.summary}>
+        <div className="ds-stack ds-stack--sm">
+          <dl className="ds-dl">
+            <dt>Product</dt>
+            <dd>{action.productName}</dd>
+            <dt>Quantity</dt>
+            <dd>
+              {action.qty} {action.unit || 'pcs'}
+            </dd>
+          </dl>
+          {error && <StateBanner kind="error" message={error} />}
+          <div className="ds-actions">
+            <Button variant="primary" loading={submitting} onClick={handleConfirmAddStock}>
+              Confirm Stock In
+            </Button>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+          </div>
         </div>
       </Card>
     );

@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { Pencil, RotateCcw } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FileText, Paperclip, Pencil, RotateCcw } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { loadBusinessData } from '../../services/businessStore.js';
 import { formatPaiseToRupees } from '../../services/commandService.js';
 import {
   formatIsoToIstDate,
@@ -16,6 +17,8 @@ import {
   generateIdempotencyKey,
   transactionService,
 } from '../../services/transactionService.js';
+import { InvoicePreviewModal } from '../billing/InvoicePreviewModal.jsx';
+import { AttachmentZoomModal } from './AttachmentPicker.jsx';
 import { EditTransactionModal } from './EditTransactionModal.jsx';
 import { TransactionTypeIcon } from './TransactionIcon.jsx';
 
@@ -38,6 +41,8 @@ function formatDateSeparator(dateKey) {
 export function KhataConversation({
   transactions,
   customers = [],
+  user = null,
+  store = null,
   pagination,
   loading,
   onPageChange,
@@ -47,11 +52,20 @@ export function KhataConversation({
   const [typeFilter, setTypeFilter] = useState('all');
   const [reviewingTxn, setReviewingTxn] = useState(null);
   const [editingTxn, setEditingTxn] = useState(null);
+  const [invoiceTxn, setInvoiceTxn] = useState(null);
+  const [zoomImageUrl, setZoomImageUrl] = useState(null);
+  const [attachments, setAttachments] = useState({});
   const [editNotice, setEditNotice] = useState('');
   const [reason, setReason] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    loadBusinessData(user?.id, store?.id)
+      .then((b) => setAttachments(b?.attachments || {}))
+      .catch(() => {});
+  }, [user?.id, store?.id, transactions]);
 
   function startReview(txn) {
     setReviewingTxn(txn);
@@ -206,6 +220,26 @@ export function KhataConversation({
 
                             {canModify && (
                               <div className="ds-actions ds-no-print">
+                                {attachments[txn.id] && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-label="View attached bill photo"
+                                    onClick={() => setZoomImageUrl(attachments[txn.id])}
+                                  >
+                                    <Paperclip size={14} aria-hidden="true" />
+                                    <span>Receipt</span>
+                                  </Button>
+                                )}
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label="View printable bill"
+                                  onClick={() => setInvoiceTxn(txn)}
+                                >
+                                  <FileText size={14} aria-hidden="true" />
+                                  <span>Bill</span>
+                                </Button>
                                 <Button
                                   variant="ghost"
                                   size="sm"
@@ -311,6 +345,8 @@ export function KhataConversation({
         <EditTransactionModal
           transaction={editingTxn}
           customers={customers}
+          user={user}
+          store={store}
           onClose={() => setEditingTxn(null)}
           onSaved={async () => {
             setEditingTxn(null);
@@ -319,6 +355,19 @@ export function KhataConversation({
           }}
         />
       )}
+
+      <InvoicePreviewModal
+        open={Boolean(invoiceTxn)}
+        transaction={invoiceTxn}
+        store={store}
+        customerPhone={customers.find((c) => c.id === invoiceTxn?.customerId)?.phone || null}
+        onClose={() => setInvoiceTxn(null)}
+      />
+
+      <AttachmentZoomModal
+        imageUrl={zoomImageUrl}
+        onClose={() => setZoomImageUrl(null)}
+      />
     </Card>
   );
 }

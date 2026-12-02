@@ -23,26 +23,36 @@ import {
   isLiveSpeechPreviewSupported,
   startLiveSpeechPreview,
 } from '../../services/voiceService.js';
+import { saveAttachment } from '../../services/businessStore.js';
 import { stopVoiceReply } from '../../services/voiceResponder.js';
 import { AmountReadback } from '../confirmation/AmountReadback.jsx';
 import { ConfirmationActions } from '../confirmation/ConfirmationActions.jsx';
 import { TransactionPreview } from '../confirmation/TransactionPreview.jsx';
+import { AttachmentPicker } from '../ledger/AttachmentPicker.jsx';
 
 export function ManualTransactionModal({
   open,
   customers = [],
+  user = null,
+  store = null,
   speechStatus,
   initialCustomerId = '',
+  initialOptionId = '',
+  initialItemName = '',
   onConfirmed,
   onClose,
 }) {
-  const [optionId, setOptionId] = useState(initialCustomerId ? 'credit_sale' : 'cash_sale');
+  const [optionId, setOptionId] = useState(initialOptionId || (initialCustomerId ? 'credit_sale' : 'cash_sale'));
   const [customerId, setCustomerId] = useState(initialCustomerId || '');
   const [customerNameInput, setCustomerNameInput] = useState('');
   const [phoneInput, setPhoneInput] = useState('');
   const [amountInput, setAmountInput] = useState('');
-  const [itemInput, setItemInput] = useState('');
+  const [itemInput, setItemInput] = useState(initialItemName || '');
   const [quantityInput, setQuantityInput] = useState('');
+  const [unitInput, setUnitInput] = useState('pcs');
+  const [rateInput, setRateInput] = useState('');
+  const [dueDateInput, setDueDateInput] = useState('');
+  const [attachmentDataUrl, setAttachmentDataUrl] = useState(null);
   const [purchaseStatus, setPurchaseStatus] = useState('na');
   const [notesInput, setNotesInput] = useState('');
   const [dateTimeLocal, setDateTimeLocal] = useState(() => toIstDateTimeLocalInput());
@@ -66,14 +76,22 @@ export function ManualTransactionModal({
   useEffect(() => {
     if (!open) return;
     setDateTimeLocal(toIstDateTimeLocalInput());
+    if (initialOptionId) {
+      setOptionId(initialOptionId);
+      const nextOpt = SMART_BILL_TYPES.find((o) => o.id === initialOptionId);
+      if (nextOpt?.paymentMethod) setPaymentMethod(nextOpt.paymentMethod);
+    }
+    if (initialItemName) {
+      setItemInput(initialItemName);
+    }
     if (initialCustomerId) {
       const cust = customers.find((c) => c.id === initialCustomerId);
-      setOptionId('credit_sale');
+      if (!initialOptionId) setOptionId('credit_sale');
       setCustomerId(initialCustomerId);
       setCustomerNameInput(cust?.name || '');
       setPhoneInput(cust?.phone || '');
     }
-  }, [open, initialCustomerId, customers]);
+  }, [open, initialCustomerId, initialOptionId, initialItemName, customers]);
 
   useEffect(() => {
     return () => {
@@ -92,13 +110,17 @@ export function ManualTransactionModal({
     customers.find((c) => c.id === (draft?.customer_id || customerId)) || null;
 
   function resetFormState() {
-    setOptionId(initialCustomerId ? 'credit_sale' : 'cash_sale');
+    setOptionId(initialOptionId || (initialCustomerId ? 'credit_sale' : 'cash_sale'));
     setCustomerId(initialCustomerId || '');
     setCustomerNameInput('');
     setPhoneInput('');
     setAmountInput('');
-    setItemInput('');
+    setItemInput(initialItemName || '');
     setQuantityInput('');
+    setUnitInput('pcs');
+    setRateInput('');
+    setDueDateInput('');
+    setAttachmentDataUrl(null);
     setPurchaseStatus('na');
     setNotesInput('');
     setDateTimeLocal(toIstDateTimeLocalInput());
@@ -112,6 +134,15 @@ export function ManualTransactionModal({
     setIsEditing(false);
     setLargeAmountChecked(false);
     setError('');
+  }
+
+  function maybeAutoCalcAmount(nextQtyStr, nextRateStr) {
+    const qtyNum = parseFloat(String(nextQtyStr || '').replace(/[^\d.]/g, ''));
+    const rateNum = parseFloat(String(nextRateStr || '').trim());
+    if (Number.isFinite(qtyNum) && qtyNum > 0 && Number.isFinite(rateNum) && rateNum > 0) {
+      const calc = Math.round(qtyNum * rateNum * 100) / 100;
+      setAmountInput(String(calc));
+    }
   }
 
   function resetAndClose() {
@@ -251,11 +282,17 @@ export function ManualTransactionModal({
             ? paymentMethod
             : null;
 
+    const qtyDisplay = quantityInput.trim()
+      ? unitInput && !/[a-zA-Z]/.test(quantityInput.trim())
+        ? `${quantityInput.trim()} ${unitInput}`
+        : quantityInput.trim()
+      : '';
+
     const fullDescription = formatBillDescription({
       item: itemInput,
-      quantity: quantityInput,
+      quantity: qtyDisplay,
       purchaseStatus: selectedOption.supportsPurchaseStatus ? purchaseStatus : 'na',
-      notes: notesInput,
+      notes: dueDateInput ? `${notesInput ? `${notesInput} · ` : ''}Due: ${dueDateInput}` : notesInput,
       paymentMethod: selectedOption.transferDirection ? null : effectivePaymentMethod,
       transferDirection: selectedOption.transferDirection || null,
     });
@@ -275,6 +312,8 @@ export function ManualTransactionModal({
       amount_paise: amountPaise,
       description: fullDescription,
       payment_method: effectivePaymentMethod,
+      due_date: dueDateInput || null,
+      attachmentDataUrl,
       occurred_at: fromIstDateTimeLocalInput(dateTimeLocal),
     });
     setIdempotencyKey(generateIdempotencyKey());
@@ -282,7 +321,7 @@ export function ManualTransactionModal({
     setLargeAmountChecked(false);
   }
 
-  async function handleConfirm() {
+  async function handleConfirm(keepOpen = false) {
     if (!draft || submitting) return;
     setSubmitting(true);
     setError('');
@@ -296,8 +335,11 @@ export function ManualTransactionModal({
         const createdCust = await transactionService.createCustomer({
           name: draft.new_customer_name,
           phone: draft.new_customer_phone || null,
+          dueDate: draft.due_date || null,
         });
         effectiveCustomerId = createdCust.customer.id;
+      } else if (effectiveCustomerId && draft.due_date && draft.type === 'credit') {
+        await transactionService.updateCustomer(effectiveCustomerId, { dueDate: draft.due_date }).catch(() => {});
       }
 
       const saved = await transactionService.confirmTransaction({
@@ -305,8 +347,11 @@ export function ManualTransactionModal({
         customer_id: effectiveCustomerId,
         idempotency_key: idempotencyKey,
       });
+      if (draft.attachmentDataUrl && saved?.transaction?.id) {
+        await saveAttachment(user?.id, store?.id, saved.transaction.id, draft.attachmentDataUrl).catch(() => {});
+      }
       resetFormState();
-      onConfirmed(saved);
+      onConfirmed(saved, { keepOpen });
     } catch (err) {
       setError(err?.message || 'Failed to save transaction');
     } finally {
@@ -528,15 +573,64 @@ export function ManualTransactionModal({
                 </FormField>
 
                 <FormField id="manual-txn-qty" label="Quantity (Optional)">
+                  <div className="ds-actions">
+                    <input
+                      id="manual-txn-qty"
+                      type="text"
+                      className="ds-input"
+                      style={{ flex: '1 1 90px' }}
+                      value={quantityInput}
+                      onChange={(e) => {
+                        setQuantityInput(e.target.value);
+                        maybeAutoCalcAmount(e.target.value, rateInput);
+                      }}
+                      placeholder="e.g. 5"
+                    />
+                    <select
+                      className="ds-select"
+                      style={{ width: '92px' }}
+                      aria-label="Unit"
+                      value={unitInput}
+                      onChange={(e) => setUnitInput(e.target.value)}
+                    >
+                      <option value="pcs">pcs</option>
+                      <option value="kg">kg</option>
+                      <option value="g">g</option>
+                      <option value="ltr">ltr</option>
+                      <option value="pkt">pkt</option>
+                      <option value="box">box</option>
+                    </select>
+                  </div>
+                </FormField>
+              </div>
+
+              <div className="ds-grid-2">
+                <FormField id="manual-txn-rate" label="Rate per Unit ₹ (Optional, auto-calculates total)">
                   <input
-                    id="manual-txn-qty"
+                    id="manual-txn-rate"
                     type="text"
+                    inputMode="decimal"
                     className="ds-input"
-                    value={quantityInput}
-                    onChange={(e) => setQuantityInput(e.target.value)}
-                    placeholder="e.g. 5kg, 2 packets"
+                    value={rateInput}
+                    onChange={(e) => {
+                      setRateInput(e.target.value);
+                      maybeAutoCalcAmount(quantityInput, e.target.value);
+                    }}
+                    placeholder="e.g. 40"
                   />
                 </FormField>
+
+                {(optionId === 'credit_sale' || optionId === 'purchase') && (
+                  <FormField id="manual-txn-due-date" label="Repayment / Payment Due Date (Optional)">
+                    <input
+                      id="manual-txn-due-date"
+                      type="date"
+                      className="ds-input"
+                      value={dueDateInput}
+                      onChange={(e) => setDueDateInput(e.target.value)}
+                    />
+                  </FormField>
+                )}
               </div>
 
               {selectedOption.supportsPurchaseStatus && (
@@ -564,6 +658,12 @@ export function ManualTransactionModal({
                   placeholder="Optional notes or due days (e.g. 2 days)"
                 />
               </FormField>
+
+              <AttachmentPicker
+                value={attachmentDataUrl}
+                onChange={setAttachmentDataUrl}
+                disabled={submitting}
+              />
 
               {error && <StateBanner kind="error" message={error} />}
 
@@ -605,13 +705,23 @@ export function ManualTransactionModal({
             {error && <StateBanner kind="error" message={error} />}
 
             {!isEditing && (
-              <ConfirmationActions
-                submitting={submitting}
-                confirmDisabled={needsExtra && !largeAmountChecked}
-                onEdit={() => setIsEditing(true)}
-                onConfirm={handleConfirm}
-                onCancel={resetAndClose}
-              />
+              <div className="ds-stack ds-stack--sm">
+                <ConfirmationActions
+                  submitting={submitting}
+                  confirmDisabled={needsExtra && !largeAmountChecked}
+                  onEdit={() => setIsEditing(true)}
+                  onConfirm={() => handleConfirm(false)}
+                  onCancel={resetAndClose}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={submitting || (needsExtra && !largeAmountChecked)}
+                  onClick={() => handleConfirm(true)}
+                >
+                  Save &amp; Add Another
+                </Button>
+              </div>
             )}
           </div>
         )}

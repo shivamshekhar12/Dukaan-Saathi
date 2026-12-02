@@ -1,13 +1,22 @@
 import React from 'react';
 import {
+  BarChart2,
   BookOpenText,
+  Boxes,
+  Building2,
+  Calculator,
+  CalendarClock,
   CloudCheck,
   CloudOff,
   LayoutDashboard,
   Mic,
   RefreshCw,
   Settings,
+  ShoppingBag,
   Square,
+  Truck,
+  Users,
+  Wallet,
 } from 'lucide-react';
 import { DukaanSaathiLogo } from './AuthLayout.jsx';
 
@@ -16,6 +25,17 @@ const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
   { id: 'customers', label: 'Khata', Icon: BookOpenText },
   { id: 'settings', label: 'Setting', Icon: Settings },
+];
+
+const BUSINESS_TOOL_NAV = [
+  { id: 'cashbook', label: 'Cashbook', Icon: Wallet },
+  { id: 'billing', label: 'Sales & Bills', Icon: ShoppingBag },
+  { id: 'collections', label: 'Collections', Icon: CalendarClock },
+  { id: 'inventory', label: 'Inventory', Icon: Boxes },
+  { id: 'suppliers', label: 'Suppliers', Icon: Truck },
+  { id: 'reports', label: 'Reports', Icon: BarChart2 },
+  { id: 'staff', label: 'Staff', Icon: Users },
+  { id: 'tools', label: 'Tools & Help', Icon: Calculator },
 ];
 
 export function AppShell({
@@ -27,6 +47,7 @@ export function AppShell({
   onSelectView,
   onMicAction,
   onSyncNow,
+  onOpenBusinessSwitcher,
   children,
 }) {
   function renderNavButtons(iconSize = 20) {
@@ -81,6 +102,18 @@ export function AppShell({
           </div>
 
           <div className="ds-topbar-actions">
+            {onOpenBusinessSwitcher && (
+              <button
+                type="button"
+                className="ds-sync-pill ds-sync-pill--ok"
+                onClick={onOpenBusinessSwitcher}
+                title="Switch or add business"
+                aria-label="Switch or create business"
+              >
+                <Building2 size={14} aria-hidden="true" />
+                <span className="ds-hide-xs">{store?.name || 'Business'}</span>
+              </button>
+            )}
             {onSyncNow && (
               <button
                 type="button"
@@ -109,7 +142,25 @@ export function AppShell({
 
       <div className="ds-workspace">
         <aside className="ds-sidebar" aria-label="Primary Navigation">
-          <div className="ds-sidebar-links">{renderNavButtons(20)}</div>
+          <div className="ds-sidebar-links">
+            {renderNavButtons(20)}
+            <div className="ds-sidebar-section-label">Business Modules</div>
+            {BUSINESS_TOOL_NAV.map(({ id, label, Icon }) => {
+              const isActive = activeView === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`ds-nav-btn ${isActive ? 'ds-nav-btn--active' : ''}`}
+                  onClick={() => onSelectView(id)}
+                  aria-current={isActive ? 'page' : undefined}
+                >
+                  <Icon size={18} strokeWidth={isActive ? 2.25 : 1.85} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
           {onMicAction && (
             <button
               type="button"

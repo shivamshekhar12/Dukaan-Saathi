@@ -7,6 +7,8 @@ export function CommandResult({
   result,
   rawText,
   customers,
+  user,
+  store,
   speechStatus,
   voiceReplyMeta,
   onVoiceReplyState,
@@ -27,6 +29,8 @@ export function CommandResult({
     return (
       <AgentActionCard
         result={result}
+        user={user}
+        store={store}
         speechStatus={speechStatus}
         voiceReplyMeta={voiceReplyMeta}
         onVoiceReplyState={onVoiceReplyState}

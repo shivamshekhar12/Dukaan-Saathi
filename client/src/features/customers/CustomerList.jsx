@@ -5,13 +5,8 @@ import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 import { formatPaiseToRupees } from '../../services/commandService.js';
-import { formatIstShortDate } from '../../services/dateTimeUtils.js';
-
-function sanitizePhoneForTel(phone) {
-  const cleaned = String(phone || '').replace(/[^\d+]/g, '');
-  const digitsOnly = cleaned.replace(/\D/g, '');
-  return digitsOnly.length >= 7 ? cleaned : null;
-}
+import { formatIstShortDate, getTodayIstDate } from '../../services/dateTimeUtils.js';
+import { sanitizePhoneForTel } from '../../utils/phoneUtils.js';
 
 export function CustomerList({
   customers,
@@ -110,6 +105,9 @@ export function CustomerList({
                       <div className="ds-actions">
                         <strong>{cust.name}</strong>
                         <Badge tone={statusTone}>{statusLabel}</Badge>
+                        {owesMoney && cust.dueDate && cust.dueDate < getTodayIstDate() && (
+                          <Badge tone="error">Overdue</Badge>
+                        )}
                       </div>
                       <div className="ds-chat-meta">
                         {cust.phone && (

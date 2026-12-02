@@ -75,5 +75,22 @@ export const authService = {
           method: 'PATCH',
           body: JSON.stringify(payload),
         }),
+  listBusinesses: () =>
+    IS_FIREBASE_MODE ? firebaseAuthApi.listBusinesses() : Promise.resolve({ businesses: [], activeStoreId: null }),
+  createBusiness: (payload) =>
+    IS_FIREBASE_MODE
+      ? firebaseAuthApi.createBusiness(payload)
+      : Promise.reject(new Error('Multi-business switching requires Firebase cloud mode')),
+  switchBusiness: (storeId) =>
+    IS_FIREBASE_MODE
+      ? firebaseAuthApi.switchBusiness(storeId)
+      : Promise.reject(new Error('Multi-business switching requires Firebase cloud mode')),
+  updateBusiness: (storeId, payload) =>
+    IS_FIREBASE_MODE
+      ? firebaseAuthApi.updateBusiness(storeId, payload)
+      : authRequest('/api/auth/profile', {
+          method: 'PATCH',
+          body: JSON.stringify({ shopName: payload?.name }),
+        }),
   getGoogleAuthUrl: () => '/api/auth/google',
 };

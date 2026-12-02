@@ -12,6 +12,11 @@ rules_version = '2';
 //   - id         : string (optional, <= 128 chars)
 //   - owner_uid  : string (required, == request.auth.uid, immutable)
 //   - name       : string (required, 1..120 chars)
+//   - category   : string | null (optional, <= 80 chars)
+//   - address    : string | null (optional, <= 300 chars)
+//   - phone      : string | null (optional, <= 30 chars)
+//   - currency   : string | null (optional, <= 16 chars)
+//   - logo_data  : string | null (optional, <= 20000 chars)
 //   - created_at : timestamp | string <= 64 chars (optional, immutable if set)
 //   - updated_at : timestamp | string <= 64 chars (optional)
 //
@@ -33,6 +38,9 @@ rules_version = '2';
 //   - name            : string (required, 1..120 chars)
 //   - normalized_name : string (optional, 1..120 chars)
 //   - phone           : string | null (optional, <= 30 chars)
+//   - address         : string | null (optional, <= 300 chars)
+//   - notes           : string | null (optional, <= 500 chars)
+//   - due_date        : timestamp | string <= 64 chars | null (optional)
 //   - archived_at     : timestamp | string <= 64 chars | null (optional)
 //   - created_at      : timestamp | string <= 64 chars (optional, immutable if set)
 //   - updated_at      : timestamp | string <= 64 chars (optional)
@@ -118,11 +126,19 @@ service cloud.firestore {
     // ========================================================================
 
     function isValidStore(data) {
-      return hasOnlyAllowedFields(['id', 'owner_uid', 'name', 'created_at', 'updated_at']) &&
+      return hasOnlyAllowedFields([
+          'id', 'owner_uid', 'name', 'category', 'address', 'phone',
+          'currency', 'logo_data', 'created_at', 'updated_at'
+        ]) &&
         hasRequiredFields(['owner_uid', 'name']) &&
         validStringLength(data.owner_uid, 1, 128) &&
         validStringLength(data.name, 1, 120) &&
         isOptionalNullableString(data, 'id', 128) &&
+        isOptionalNullableString(data, 'category', 80) &&
+        isOptionalNullableString(data, 'address', 300) &&
+        isOptionalNullableString(data, 'phone', 30) &&
+        isOptionalNullableString(data, 'currency', 16) &&
+        isOptionalNullableString(data, 'logo_data', 20000) &&
         isOptionalTimestampOrString(data, 'created_at') &&
         isOptionalTimestampOrString(data, 'updated_at');
     }
@@ -145,7 +161,8 @@ service cloud.firestore {
     function isValidCustomer(data) {
       return hasOnlyAllowedFields([
           'id', 'owner_uid', 'store_id', 'name', 'normalized_name',
-          'phone', 'archived_at', 'created_at', 'updated_at'
+          'phone', 'address', 'notes', 'due_date',
+          'archived_at', 'created_at', 'updated_at'
         ]) &&
         hasRequiredFields(['owner_uid', 'store_id', 'name']) &&
         validStringLength(data.owner_uid, 1, 128) &&
@@ -154,6 +171,9 @@ service cloud.firestore {
         isOptionalNullableString(data, 'id', 128) &&
         isOptionalNullableString(data, 'normalized_name', 120) &&
         isOptionalNullableString(data, 'phone', 30) &&
+        isOptionalNullableString(data, 'address', 300) &&
+        isOptionalNullableString(data, 'notes', 500) &&
+        isOptionalNullableTimestampOrString(data, 'due_date') &&
         isOptionalNullableTimestampOrString(data, 'archived_at') &&
         isOptionalTimestampOrString(data, 'created_at') &&
         isOptionalTimestampOrString(data, 'updated_at');

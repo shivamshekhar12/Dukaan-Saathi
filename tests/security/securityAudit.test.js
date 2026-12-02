@@ -4,7 +4,16 @@ import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { getDemoCredentials } from '../../server/src/config/demoCredentials.js';
+import { createRateLimiter } from '../../server/src/middleware/rateLimit.js';
 import { startServer } from '../../server/src/server.js';
+import {
+  clearBusinessMemoryCache,
+  importBusinessBackup,
+  loadBusinessData,
+  saveAttachment,
+  setAppLockPin,
+  verifyAppLockPinDetailed,
+} from '../../client/src/services/businessStore.js';
 import {
   clearMemoryCacheForTesting,
   enqueueSyncOp,
@@ -14,6 +23,7 @@ import {
   resetSessionSyncState,
   setActiveLocalUid,
 } from '../../client/src/services/localFirstStore.js';
+import { escapeCsvCell, escapeExcelHtmlCell } from '../../client/src/utils/exportUtils.js';
 
 const ROOT = process.cwd();
 
@@ -318,4 +328,77 @@ test('Cybersecurity Audit: localFirstStore account isolation, Firebase security 
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.match(src, /sanitizePhoneForTel/);
   }
+});
+
+test('Cybersecurity Audit: attachment XSS defense, backup prototype pollution, PBKDF2 PIN lockout, Excel escape & bounded rate limiter', async () => {
+  clearBusinessMemoryCache();
+
+  // 1. Reject stored SVG XSS & non-raster / oversized attachments
+  await assert.rejects(
+    () => saveAttachment('u1', 's1', 'tx1', 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+'),
+    /JPG, PNG, or WebP/
+  );
+  await assert.rejects(
+    () => saveAttachment('u1', 's1', 'tx1', `data:image/jpeg;base64,${'A'.repeat(700_050)}`),
+    /maximum allowed size/
+  );
+
+  // 2. Sanitize prototype pollution keys & drop malicious SVG attachments on backup restore
+  const evilJson = JSON.parse(
+    '{"schemaVersion":1,"businessModules":{"__proto__":{"polluted":"yes"},"products":[{"name":"Rice","__proto__":{"pwn":true}}],"attachments":{"ok":"data:image/png;base64,iVBORw0KGgo=","evil":"data:image/svg+xml;base64,PHN2Zz4="}}}'
+  );
+  await importBusinessBackup('u1', 's1', evilJson);
+  assert.equal(({}).polluted, undefined);
+  const restored = await loadBusinessData('u1', 's1');
+  assert.equal(restored.products[0].name, 'Rice');
+  assert.ok(restored.attachments.ok);
+  assert.equal(restored.attachments.evil, undefined);
+
+  // 3. App Lock PBKDF2 hash + 5-failure brute-force lockout
+  await setAppLockPin('u1', 's1', '4321');
+  const storedPinHash = (await loadBusinessData('u1', 's1')).appLock.pinHash;
+  assert.match(storedPinHash, /^pbkdf2\$100000\$/);
+  for (let i = 0; i < 4; i += 1) {
+    const attempt = await verifyAppLockPinDetailed('u1', 's1', '0000');
+    assert.equal(attempt.ok, false);
+    assert.equal(attempt.lockedUntil, 0);
+  }
+  const lockedAttempt = await verifyAppLockPinDetailed('u1', 's1', '0000');
+  assert.equal(lockedAttempt.ok, false);
+  assert.ok(lockedAttempt.lockedUntil > Date.now());
+  // Even correct PIN is blocked while cooldown is active
+  const blockedCorrect = await verifyAppLockPinDetailed('u1', 's1', '4321');
+  assert.equal(blockedCorrect.ok, false);
+
+  // 4. Excel HTML & Formula Injection defense
+  assert.equal(escapeExcelHtmlCell('=CMD|calc'), '&#39;=CMD|calc');
+  assert.equal(escapeExcelHtmlCell('<script>alert(1)</script>'), '&lt;script&gt;alert(1)&lt;/script&gt;');
+  assert.equal(escapeCsvCell('+1+1'), "'+1+1");
+
+  // 5. Bounded rate limiter caps memory via FIFO eviction across unique IPs
+  const limiter = createRateLimiter({ max: 1, windowMs: 60_000, maxEntries: 3 });
+  const callIp = (ip) => {
+    let status = 200;
+    let nextCalled = false;
+    limiter(
+      { ip },
+      {
+        set() {},
+        status(code) {
+          status = code;
+          return { json() {} };
+        },
+      },
+      () => {
+        nextCalled = true;
+      }
+    );
+    return { status, nextCalled };
+  };
+  assert.equal(callIp('1.1.1.1').nextCalled, true);
+  assert.equal(callIp('1.1.1.1').status, 429);
+  assert.equal(callIp('2.2.2.2').nextCalled, true);
+  assert.equal(callIp('3.3.3.3').nextCalled, true);
+  assert.equal(callIp('4.4.4.4').nextCalled, true); // Evicts oldest ('1.1.1.1') cleanly
+  assert.equal(callIp('1.1.1.1').nextCalled, true);
 });

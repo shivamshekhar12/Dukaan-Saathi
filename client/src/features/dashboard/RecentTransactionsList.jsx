@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pencil, RotateCcw } from 'lucide-react';
+import { FileText, Pencil, RotateCcw } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
@@ -11,12 +11,15 @@ import {
   generateIdempotencyKey,
   transactionService,
 } from '../../services/transactionService.js';
+import { InvoicePreviewModal } from '../billing/InvoicePreviewModal.jsx';
 import { EditTransactionModal } from '../ledger/EditTransactionModal.jsx';
 import { TransactionTypeIcon } from '../ledger/TransactionIcon.jsx';
 
 export function RecentTransactionsList({
   transactions,
   customers = [],
+  user = null,
+  store = null,
   pagination,
   loading,
   error,
@@ -24,6 +27,7 @@ export function RecentTransactionsList({
   onTransactionChanged,
 }) {
   const [editingTxn, setEditingTxn] = useState(null);
+  const [invoiceTxn, setInvoiceTxn] = useState(null);
   const [actionNotice, setActionNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [reversingId, setReversingId] = useState(null);
@@ -101,6 +105,14 @@ export function RecentTransactionsList({
                           <Button
                             variant="ghost"
                             size="sm"
+                            aria-label={`View bill for ${pres.label}`}
+                            onClick={() => setInvoiceTxn(txn)}
+                          >
+                            <FileText size={14} aria-hidden="true" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             aria-label={`Edit ${pres.label} transaction`}
                             onClick={() => {
                               setActionNotice('');
@@ -159,6 +171,8 @@ export function RecentTransactionsList({
         <EditTransactionModal
           transaction={editingTxn}
           customers={customers}
+          user={user}
+          store={store}
           onClose={() => setEditingTxn(null)}
           onSaved={async () => {
             setEditingTxn(null);
@@ -167,6 +181,14 @@ export function RecentTransactionsList({
           }}
         />
       )}
+
+      <InvoicePreviewModal
+        open={Boolean(invoiceTxn)}
+        transaction={invoiceTxn}
+        store={store}
+        customerPhone={customers.find((c) => c.id === invoiceTxn?.customerId)?.phone || null}
+        onClose={() => setInvoiceTxn(null)}
+      />
     </Card>
   );
 }

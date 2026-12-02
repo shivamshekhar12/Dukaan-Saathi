@@ -29,6 +29,9 @@ export function resetSessionSyncState() {
   lastSyncedAt = null;
   lastSyncError = '';
   isSyncing = false;
+  memoryStores[STORE_CACHE].clear();
+  memoryStores[SYNC_QUEUE].clear();
+  memoryStores[PROFILES].clear();
   emitSyncState(null).catch(() => {});
 }
 
@@ -340,6 +343,7 @@ export async function saveStoredProfileMeta(uid, meta) {
     shopName: meta.shopName ?? prev?.shopName ?? null,
     phone: meta.phone !== undefined ? meta.phone : prev?.phone ?? '',
     email: meta.email !== undefined ? meta.email : prev?.email ?? '',
+    activeStoreId: meta.activeStoreId !== undefined ? meta.activeStoreId : prev?.activeStoreId ?? null,
     updatedAt: new Date().toISOString(),
   };
   await idbPut(PROFILES, uid, next);

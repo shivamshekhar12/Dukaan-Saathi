@@ -15,7 +15,7 @@ import {
   setDoc,
   updateDoc,
   where,
-} from 'firebase/firestore';
+} from 'firebase/firestore/lite';
 import {
   compareOccurredAtDesc,
   formatIsoToIstDate,
@@ -82,8 +82,15 @@ function computeBalanceDelta(tx) {
 function mapCustomer(docData, txs = []) {
   let balancePaise = 0;
   let lastTransactionAt = null;
+  let totalCreditPaise = 0;
+  let totalRepaymentPaise = 0;
   for (const tx of txs) {
-    balancePaise += computeBalanceDelta(tx);
+    const delta = computeBalanceDelta(tx);
+    balancePaise += delta;
+    const amt = Number(tx.amount_paise || 0);
+    const isRev = Boolean(tx.reverses_id);
+    if (tx.type === 'credit') totalCreditPaise += isRev ? -amt : amt;
+    else if (tx.type === 'repayment') totalRepaymentPaise += isRev ? -amt : amt;
     if (tx.occurred_at && (!lastTransactionAt || tx.occurred_at > lastTransactionAt)) {
       lastTransactionAt = tx.occurred_at;
     }
@@ -94,10 +101,15 @@ function mapCustomer(docData, txs = []) {
     name: docData.name,
     normalizedName: docData.normalized_name,
     phone: docData.phone ?? null,
+    address: docData.address ?? null,
+    notes: docData.notes ?? null,
+    dueDate: docData.due_date ?? null,
     archivedAt: docData.archived_at ?? null,
     createdAt: docData.created_at,
     updatedAt: docData.updated_at,
     balancePaise,
+    totalCreditPaise,
+    totalRepaymentPaise,
     lastTransactionAt,
   };
 }
@@ -140,6 +152,20 @@ async function requireSessionContext() {
   return { ...clients, user, store };
 }
 
+function mapStoreDoc(data, fallbackId) {
+  return {
+    id: data.id || fallbackId,
+    name: data.name,
+    category: data.category ?? 'Kirana / General Store',
+    address: data.address ?? '',
+    phone: data.phone ?? '',
+    currency: data.currency ?? 'INR',
+    logoData: data.logo_data ?? '',
+    role: 'owner',
+    createdAt: data.created_at,
+  };
+}
+
 async function ensureUserStore(db, user, preferredStoreName = null) {
   if (cachedStoreByUid.has(user.uid)) {
     return cachedStoreByUid.get(user.uid);
@@ -149,13 +175,11 @@ async function ensureUserStore(db, user, preferredStoreName = null) {
   const q = query(collection(db, 'stores'), where('owner_uid', '==', user.uid));
   const snap = await getDocs(q);
   if (!snap.empty) {
-    const data = snap.docs[0].data();
-    const resolved = {
-      id: data.id || snap.docs[0].id,
-      name: data.name,
-      role: 'owner',
-      createdAt: data.created_at,
-    };
+    const preferredDoc =
+      (profileMeta?.activeStoreId &&
+        snap.docs.find((d) => (d.data().id || d.id) === profileMeta.activeStoreId)) ||
+      snap.docs[0];
+    const resolved = mapStoreDoc(preferredDoc.data(), preferredDoc.id);
     cachedStoreByUid.set(user.uid, resolved);
     return resolved;
   }
@@ -189,12 +213,7 @@ async function ensureUserStore(db, user, preferredStoreName = null) {
     updated_at: now,
   });
 
-  const createdStore = {
-    id: storeId,
-    name: storeName,
-    role: 'owner',
-    createdAt: now,
-  };
+  const createdStore = mapStoreDoc({ id: storeId, name: storeName, created_at: now }, storeId);
   cachedStoreByUid.set(user.uid, createdStore);
   return createdStore;
 }
@@ -365,6 +384,92 @@ export const firebaseAuthApi = {
       user: formatUser(auth.currentUser || user, profileMeta),
       store: updatedStore,
     };
+  },
+
+  async listBusinesses() {
+    const { db, user, store } = await requireSessionContext();
+    const q = query(collection(db, 'stores'), where('owner_uid', '==', user.uid));
+    const snap = await getDocs(q);
+    const businesses = snap.docs.map((d) => mapStoreDoc(d.data(), d.id));
+    if (businesses.length === 0) businesses.push(store);
+    return { businesses, activeStoreId: store.id };
+  },
+
+  async createBusiness({ name, category, address, phone, currency }) {
+    const { db, user } = await requireSessionContext();
+    const cleanName = String(name || '').trim();
+    if (!cleanName) throw new Error('Business name is required');
+    if (cleanName.length > 120) throw new Error('Business name cannot exceed 120 characters');
+    const cleanCat = category ? String(category).trim().slice(0, 80) : null;
+    const cleanAddr = address ? String(address).trim().slice(0, 300) : null;
+    const cleanPhone = phone ? String(phone).trim().slice(0, 30) : null;
+    const cleanCurrency = currency ? String(currency).trim().slice(0, 16) : 'INR';
+
+    const storeId = newId();
+    const now = new Date().toISOString();
+    const record = {
+      id: storeId,
+      owner_uid: user.uid,
+      name: cleanName,
+      category: cleanCat,
+      address: cleanAddr,
+      phone: cleanPhone,
+      currency: cleanCurrency,
+      created_at: now,
+      updated_at: now,
+    };
+    await setDoc(doc(db, 'stores', storeId), record);
+    await setDoc(doc(db, 'settings', storeId), {
+      id: storeId,
+      owner_uid: user.uid,
+      store_id: storeId,
+      language: 'en',
+      voice_enabled: 0,
+      created_at: now,
+      updated_at: now,
+    });
+    const resolved = mapStoreDoc(record, storeId);
+    cachedStoreByUid.set(user.uid, resolved);
+    await saveStoredProfileMeta(user.uid, { activeStoreId: storeId, shopName: cleanName });
+    return { store: resolved };
+  },
+
+  async switchBusiness(storeId) {
+    const { db, user } = await requireSessionContext();
+    const q = query(collection(db, 'stores'), where('owner_uid', '==', user.uid));
+    const snap = await getDocs(q);
+    const match = snap.docs.find((d) => (d.data().id || d.id) === storeId);
+    if (!match) throw new Error('Business not found');
+    const resolved = mapStoreDoc(match.data(), match.id);
+    cachedStoreByUid.set(user.uid, resolved);
+    await saveStoredProfileMeta(user.uid, { activeStoreId: resolved.id, shopName: resolved.name });
+    return { store: resolved };
+  },
+
+  async updateBusiness(storeId, { name, category, address, phone, currency, logoData }) {
+    const { db, user, store } = await requireSessionContext();
+    const targetId = storeId || store.id;
+    const cleanName = String(name ?? store.name ?? '').trim();
+    if (!cleanName) throw new Error('Business name is required');
+    if (cleanName.length > 120) throw new Error('Business name cannot exceed 120 characters');
+
+    const now = new Date().toISOString();
+    const patch = {
+      name: cleanName,
+      category: category !== undefined ? (String(category).trim().slice(0, 80) || null) : store.category || null,
+      address: address !== undefined ? (String(address).trim().slice(0, 300) || null) : store.address || null,
+      phone: phone !== undefined ? (String(phone).trim().slice(0, 30) || null) : store.phone || null,
+      currency: currency !== undefined ? (String(currency).trim().slice(0, 16) || 'INR') : store.currency || 'INR',
+      ...(logoData !== undefined ? { logo_data: logoData ? String(logoData).slice(0, 20000) : null } : {}),
+      updated_at: now,
+    };
+    await updateDoc(doc(db, 'stores', targetId), patch);
+    const updatedStore = mapStoreDoc({ ...store, ...patch, id: targetId }, targetId);
+    if (store.id === targetId) {
+      cachedStoreByUid.set(user.uid, updatedStore);
+      await saveStoredProfileMeta(user.uid, { shopName: cleanName });
+    }
+    return { store: updatedStore };
   },
 
   async logout() {
@@ -543,7 +648,12 @@ export async function flushPendingSync() {
   return { flushed, remaining };
 }
 
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+if (
+  typeof window !== 'undefined' &&
+  typeof window.addEventListener === 'function' &&
+  !window.__dsOnlineListenerAttached
+) {
+  window.__dsOnlineListenerAttached = true;
   window.addEventListener('online', () => {
     flushPendingSync().catch(() => {});
   });
@@ -633,11 +743,14 @@ export const firebaseLedgerApi = {
     return { customer: mapCustomer(cust, custTxs) };
   },
 
-  async createCustomer({ name, phone }) {
+  async createCustomer({ name, phone, address, notes, dueDate }) {
     const { db, user, store } = await requireSessionContext();
     const trimmedName = String(name || '').trim();
     const normalizedName = normalizeCustomerName(trimmedName);
     const cleanedPhone = phone?.trim() || null;
+    const cleanedAddress = address?.trim() ? address.trim().slice(0, 300) : null;
+    const cleanedNotes = notes?.trim() ? notes.trim().slice(0, 500) : null;
+    const cleanedDueDate = dueDate?.trim() ? dueDate.trim().slice(0, 64) : null;
     if (!trimmedName) throw new Error('Customer name is required');
     if (trimmedName.length > 120) throw new Error('Customer name cannot exceed 120 characters');
     if (cleanedPhone && cleanedPhone.length > 30) throw new Error('Phone cannot exceed 30 characters');
@@ -656,6 +769,9 @@ export const firebaseLedgerApi = {
       name: trimmedName,
       normalized_name: normalizedName,
       phone: cleanedPhone,
+      address: cleanedAddress,
+      notes: cleanedNotes,
+      due_date: cleanedDueDate,
       archived_at: null,
       created_at: now,
       updated_at: now,
@@ -676,7 +792,7 @@ export const firebaseLedgerApi = {
     return { customer: mapCustomer(record, []) };
   },
 
-  async updateCustomer(customerId, { name, phone }) {
+  async updateCustomer(customerId, { name, phone, address, notes, dueDate }) {
     const { db, user, store } = await requireSessionContext();
     const { customers, transactions } = await fetchStoreData(db, user.uid, store.id);
     const cur = customers.find((c) => c.id === customerId);
@@ -688,6 +804,12 @@ export const firebaseLedgerApi = {
     const nextNormalized = normalizeCustomerName(nextName);
     const nextPhone = phone !== undefined ? phone?.trim() || null : cur.phone ?? null;
     if (nextPhone && nextPhone.length > 30) throw new Error('Phone cannot exceed 30 characters');
+    const nextAddress =
+      address !== undefined ? (address?.trim() ? address.trim().slice(0, 300) : null) : cur.address ?? null;
+    const nextNotes =
+      notes !== undefined ? (notes?.trim() ? notes.trim().slice(0, 500) : null) : cur.notes ?? null;
+    const nextDueDate =
+      dueDate !== undefined ? (dueDate?.trim() ? dueDate.trim().slice(0, 64) : null) : cur.due_date ?? null;
 
     if (
       !cur.archived_at &&
@@ -703,6 +825,9 @@ export const firebaseLedgerApi = {
       name: nextName,
       normalized_name: nextNormalized,
       phone: nextPhone,
+      address: nextAddress,
+      notes: nextNotes,
+      due_date: nextDueDate,
       updated_at: now,
     };
     const updated = { ...cur, ...patch };

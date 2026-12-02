@@ -1356,3 +1356,193 @@
 .ds-progress-fill--red {
   background: #dc2626;
 }
+
+/* Business Modules Quick Grid, Sidebar Labels, Attachments & Invoices */
+.ds-sidebar-section-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ds-text-muted);
+  padding: 0.6rem 0.75rem 0.2rem;
+}
+
+.ds-tools-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-2);
+}
+
+@media (min-width: 640px) {
+  .ds-tools-quick-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.ds-quick-tool-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 70px;
+  padding: 0.65rem 0.5rem;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ds-quick-tool-btn:hover {
+  border-color: var(--ds-primary);
+  background: var(--ds-primary-soft);
+}
+
+.ds-kpi--clickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.1s ease;
+}
+
+.ds-kpi--clickable:hover {
+  border-color: var(--ds-primary);
+  transform: translateY(-1px);
+}
+
+.ds-modal--wide {
+  max-width: 680px;
+  width: 96vw;
+}
+
+.ds-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+
+.ds-modal-title {
+  margin: 0;
+  font-size: var(--ds-text-lg);
+}
+
+.ds-icon-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  cursor: pointer;
+}
+
+.ds-attachment-thumb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3);
+}
+
+.ds-attachment-thumb {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-border);
+  cursor: zoom-in;
+}
+
+.ds-attachment-zoom-body {
+  max-height: 75vh;
+  overflow: auto;
+  text-align: center;
+}
+
+.ds-attachment-zoom-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--ds-radius-sm);
+}
+
+.ds-invoice-sheet {
+  padding: var(--ds-space-4);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  background: #ffffff;
+}
+
+.ds-invoice-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  flex-wrap: wrap;
+}
+
+.ds-divider {
+  border: 0;
+  border-top: 1px solid var(--ds-border);
+  margin: var(--ds-space-3) 0;
+}
+
+.ds-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.ds-invoice-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: var(--ds-space-3);
+  font-size: var(--ds-text-sm);
+}
+
+.ds-invoice-table th,
+.ds-invoice-table td {
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--ds-border);
+  text-align: left;
+}
+
+.ds-link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ds-primary);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+@media (max-width: 479px) {
+  .ds-hide-xs {
+    display: none;
+  }
+}
+
+@media print {
+  .ds-no-print,
+  .ds-topbar,
+  .ds-sidebar,
+  .ds-tablet-nav,
+  .ds-bottom-nav,
+  .ds-mic-dock {
+    display: none !important;
+  }
+  .ds-modal-backdrop {
+    position: static;
+    background: none;
+    padding: 0;
+  }
+  .ds-modal {
+    box-shadow: none;
+    border: 0;
+    max-width: 100%;
+  }
+}

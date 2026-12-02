@@ -1,18 +1,45 @@
-import React, { useState } from 'react';
-import { Globe, Info, LogOut, Pencil, Sparkles, Store, Volume2 } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Building2,
+  Download,
+  Globe,
+  HelpCircle,
+  Info,
+  Lock,
+  LogOut,
+  Pencil,
+  RotateCcw,
+  Sparkles,
+  Store,
+  Trash2,
+  Upload,
+  Volume2,
+} from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 import { authService } from '../../services/authService.js';
+import {
+  disableAppLockPin,
+  exportBusinessBackup,
+  importBusinessBackup,
+  loadBusinessData,
+  permanentlyDeleteFromRecycleBin,
+  restoreFromRecycleBin,
+  setAppLockPin,
+} from '../../services/businessStore.js';
 import { formatPaiseToRupees } from '../../services/commandService.js';
+import { formatIstDateTime } from '../../services/dateTimeUtils.js';
 import {
   getSessionGeminiKey,
   isBrowserGeminiConfigured,
   setSessionGeminiKey,
 } from '../../services/geminiBrowserClient.js';
+import { FUTURE_REGIONAL_LANGUAGES } from '../../services/i18n.js';
 import { updateSpeechSettings } from '../../services/speechService.js';
+import { transactionService } from '../../services/transactionService.js';
 
 export function SettingsView({
   user,
@@ -21,6 +48,9 @@ export function SettingsView({
   speechStatus,
   onStatusUpdated,
   onProfileUpdated,
+  onOpenBusinessSwitcher,
+  onOpenTools,
+  onDataChanged,
   onLogout,
 }) {
   const [saving, setSaving] = useState(false);
@@ -40,6 +70,33 @@ export function SettingsView({
 
   const [confirmingLogout, setConfirmingLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+
+  // Security & Data / Backup / Recycle Bin state
+  const [bizData, setBizData] = useState(null);
+  const [archivedCustomers, setArchivedCustomers] = useState([]);
+  const [pinInput, setPinInput] = useState('');
+  const [secMsg, setSecMsg] = useState('');
+  const [secErr, setSecErr] = useState('');
+  const [dataMsg, setDataMsg] = useState('');
+  const [dataErr, setDataErr] = useState('');
+  const [confirmPermItem, setConfirmPermItem] = useState(null);
+
+  const loadSettingsExtras = useCallback(async () => {
+    try {
+      const [b, custRes] = await Promise.all([
+        loadBusinessData(user?.id, store?.id),
+        transactionService.listCustomers({ includeArchived: true, limit: 100 }).catch(() => ({ customers: [] })),
+      ]);
+      setBizData(b);
+      setArchivedCustomers((custRes?.customers || []).filter((c) => Boolean(c.archivedAt)));
+    } catch {
+      // Ignore background extras load failure
+    }
+  }, [user?.id, store?.id]);
+
+  useEffect(() => {
+    loadSettingsExtras();
+  }, [loadSettingsExtras]);
 
   async function handleUpdate(nextValues) {
     if (saving || !speechStatus) return;
@@ -389,14 +446,289 @@ export function SettingsView({
           <dd>Dukaan Saathi — Digital Bahi-Khata</dd>
 
           <dt>Ledger Currency</dt>
-          <dd>INR (Integer Paise Precision)</dd>
+          <dd>{store?.currency || 'INR'} (Integer Paise Precision)</dd>
 
           <dt>Timezone</dt>
           <dd>Asia/Kolkata (IST)</dd>
 
+          <dt>Planned Regional UI</dt>
+          <dd>{FUTURE_REGIONAL_LANGUAGES.slice(0, 5).map((l) => l.code.toUpperCase()).join(', ')} + more</dd>
+
           <dt>API Status</dt>
           <dd>{health?.message || 'Connected'}</dd>
         </dl>
+      </Card>
+
+      <Card
+        title={
+          <span className="ds-actions">
+            <Building2 size={18} color="var(--ds-primary)" aria-hidden="true" />
+            <span>Business &amp; Multi-Store</span>
+          </span>
+        }
+        subtitle={`Active Store: ${store?.name || 'Default Store'}`}
+      >
+        <div className="ds-actions">
+          {onOpenBusinessSwitcher && (
+            <Button variant="secondary" size="sm" onClick={onOpenBusinessSwitcher}>
+              <Building2 size={15} aria-hidden="true" />
+              <span>Switch / Create Business</span>
+            </Button>
+          )}
+          {onOpenTools && (
+            <Button variant="secondary" size="sm" onClick={onOpenTools}>
+              <HelpCircle size={15} aria-hidden="true" />
+              <span>Help &amp; Business Calculators</span>
+            </Button>
+          )}
+        </div>
+      </Card>
+
+      <Card
+        title={
+          <span className="ds-actions">
+            <Lock size={18} color="var(--ds-primary)" aria-hidden="true" />
+            <span>Security &amp; App Lock</span>
+          </span>
+        }
+        subtitle="Protect store records with a 4–6 digit salted PIN lock (hashed with SHA-256, never stored in plaintext)."
+        actions={
+          <Badge tone={bizData?.appLock?.enabled ? 'success' : 'neutral'}>
+            {bizData?.appLock?.enabled ? 'PIN Enabled' : 'Unlocked'}
+          </Badge>
+        }
+      >
+        <form
+          className="ds-stack ds-stack--sm"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setSecErr('');
+            setSecMsg('');
+            try {
+              await setAppLockPin(user?.id, store?.id, pinInput);
+              setPinInput('');
+              setSecMsg('App Lock PIN enabled for this business.');
+              await loadSettingsExtras();
+            } catch (err) {
+              setSecErr(err?.message || 'Could not save PIN');
+            }
+          }}
+        >
+          <div className="ds-toolbar">
+            <div className="ds-toolbar-grow">
+              <FormField id="settings-app-pin" label="Set / Update 4–6 Digit PIN">
+                <input
+                  id="settings-app-pin"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  className="ds-input"
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value)}
+                  placeholder="Enter 4–6 digit PIN"
+                />
+              </FormField>
+            </div>
+            <Button type="submit" variant="primary" size="sm" disabled={!pinInput.trim()}>
+              {bizData?.appLock?.enabled ? 'Update PIN' : 'Enable PIN'}
+            </Button>
+            {bizData?.appLock?.enabled && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={async () => {
+                  await disableAppLockPin(user?.id, store?.id);
+                  setSecMsg('App Lock PIN disabled.');
+                  await loadSettingsExtras();
+                }}
+              >
+                Disable Lock
+              </Button>
+            )}
+          </div>
+          {secMsg && <StateBanner kind="success" message={secMsg} />}
+          {secErr && <StateBanner kind="error" message={secErr} />}
+        </form>
+      </Card>
+
+      <Card
+        title={
+          <span className="ds-actions">
+            <RotateCcw size={18} color="var(--ds-primary)" aria-hidden="true" />
+            <span>Backup, Restore &amp; Recycle Bin</span>
+          </span>
+        }
+        subtitle={
+          bizData?.backupMeta?.lastBackupAt
+            ? `Last backup: ${formatIstDateTime(bizData.backupMeta.lastBackupAt)} IST`
+            : 'Download a full local backup or recover archived customers, suppliers, products & staff.'
+        }
+      >
+        <div className="ds-stack ds-stack--sm">
+          <div className="ds-actions">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={async () => {
+                setDataErr('');
+                setDataMsg('');
+                try {
+                  const [custRes, txRes] = await Promise.all([
+                    transactionService.listCustomers({ includeArchived: true, limit: 100 }),
+                    transactionService.getAllTransactions(),
+                  ]);
+                  const backup = await exportBusinessBackup(user?.id, store?.id, {
+                    customers: custRes?.customers || [],
+                    transactions: txRes?.transactions || [],
+                  });
+                  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `dukaan-saathi-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                  setDataMsg('Full JSON backup downloaded.');
+                  await loadSettingsExtras();
+                } catch (err) {
+                  setDataErr(err?.message || 'Backup export failed');
+                }
+              }}
+            >
+              <Download size={14} aria-hidden="true" />
+              <span>Download Backup (JSON)</span>
+            </Button>
+
+            <label className="ds-btn ds-btn--secondary ds-btn--sm" style={{ cursor: 'pointer' }}>
+              <Upload size={14} aria-hidden="true" />
+              <span>Restore Backup</span>
+              <input
+                type="file"
+                accept="application/json,.json"
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setDataErr('');
+                  setDataMsg('');
+                  if (file.size > 10 * 1024 * 1024) {
+                    setDataErr('Backup file exceeds 10 MB safety limit.');
+                    return;
+                  }
+                  try {
+                    const parsed = JSON.parse(await file.text());
+                    await importBusinessBackup(user?.id, store?.id, parsed);
+                    setDataMsg('Business modules backup restored safely.');
+                    await loadSettingsExtras();
+                    onDataChanged?.();
+                  } catch (err) {
+                    setDataErr(err?.message || 'Invalid backup file');
+                  }
+                }}
+              />
+            </label>
+          </div>
+
+          {dataMsg && <StateBanner kind="success" message={dataMsg} />}
+          {dataErr && <StateBanner kind="error" message={dataErr} />}
+
+          <strong>Recycle Bin (Recoverable Records)</strong>
+          {archivedCustomers.length === 0 && (bizData?.recycleBin || []).length === 0 ? (
+            <p className="ds-muted" style={{ margin: 0 }}>
+              Recycle Bin is empty. Archived customers, suppliers, products, and staff appear here.
+            </p>
+          ) : (
+            <ul className="ds-list">
+              {archivedCustomers.map((c) => (
+                <li key={`cust-${c.id}`} className="ds-list-item">
+                  <div>
+                    <Badge tone="neutral">Customer</Badge>{' '}
+                    <strong>{c.name}</strong>
+                    <div className="ds-muted">Archived: {formatIstDateTime(c.archivedAt)} IST</div>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={async () => {
+                      await transactionService.restoreCustomer(c.id);
+                      setDataMsg(`Customer "${c.name}" restored.`);
+                      await loadSettingsExtras();
+                      onDataChanged?.();
+                    }}
+                  >
+                    Restore
+                  </Button>
+                </li>
+              ))}
+
+              {(bizData?.recycleBin || []).map((item) => (
+                <li key={item.id} className="ds-list-item">
+                  <div>
+                    <Badge tone="neutral">{item.entityType}</Badge>{' '}
+                    <strong>{item.name}</strong>
+                    <div className="ds-muted">Archived: {formatIstDateTime(item.deletedAt)} IST</div>
+                  </div>
+                  <div className="ds-actions">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={async () => {
+                        await restoreFromRecycleBin(user?.id, store?.id, item.entityType, item.entityId);
+                        setDataMsg(`Restored ${item.entityType} "${item.name}".`);
+                        await loadSettingsExtras();
+                      }}
+                    >
+                      Restore
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setConfirmPermItem(item)}
+                      aria-label={`Permanently delete ${item.name}`}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {confirmPermItem && (
+            <StateBanner
+              kind="warning"
+              title={`Permanently delete "${confirmPermItem.name}"?`}
+              message="This removes the archived non-ledger record from Recycle Bin permanently."
+              action={
+                <div className="ds-actions">
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={async () => {
+                      await permanentlyDeleteFromRecycleBin(
+                        user?.id,
+                        store?.id,
+                        confirmPermItem.entityType,
+                        confirmPermItem.entityId
+                      );
+                      setConfirmPermItem(null);
+                      setDataMsg('Item permanently deleted.');
+                      await loadSettingsExtras();
+                    }}
+                  >
+                    Confirm Delete
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => setConfirmPermItem(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              }
+            />
+          )}
+        </div>
       </Card>
 
       {onLogout && (

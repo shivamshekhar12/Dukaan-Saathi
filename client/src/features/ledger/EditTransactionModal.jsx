@@ -1,9 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pencil, X } from 'lucide-react';
 import { Button } from '../../components/Button.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import {
+  loadBusinessData,
+  removeAttachment,
+  saveAttachment,
+} from '../../services/businessStore.js';
 import { parseRupeesInputToPaise } from '../../services/commandService.js';
+import { AttachmentPicker } from './AttachmentPicker.jsx';
 import {
   fromIstDateTimeLocalInput,
   toIstDateTimeLocalInput,
@@ -41,6 +47,8 @@ function inferKindFromTransaction(txn) {
 export function EditTransactionModal({
   transaction,
   customers = [],
+  user = null,
+  store = null,
   onSaved,
   onClose,
 }) {
@@ -55,9 +63,21 @@ export function EditTransactionModal({
   const [dateTimeLocal, setDateTimeLocal] = useState(() =>
     toIstDateTimeLocalInput(transaction?.occurredAt)
   );
+  const [attachmentDataUrl, setAttachmentDataUrl] = useState(null);
   const [idempotencyKey] = useState(() => generateIdempotencyKey());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!transaction?.id) return;
+    loadBusinessData(user?.id, store?.id)
+      .then((b) => {
+        if (b?.attachments?.[transaction.id]) {
+          setAttachmentDataUrl(b.attachments[transaction.id]);
+        }
+      })
+      .catch(() => {});
+  }, [transaction?.id, user?.id, store?.id]);
 
   if (!transaction) return null;
 
@@ -108,6 +128,12 @@ export function EditTransactionModal({
         original_occurred_at: transaction.occurredAt,
         idempotency_key: idempotencyKey,
       });
+      const newTxnId = res?.transaction?.id || transaction.id;
+      if (attachmentDataUrl) {
+        await saveAttachment(user?.id, store?.id, newTxnId, attachmentDataUrl).catch(() => {});
+      } else {
+        await removeAttachment(user?.id, store?.id, transaction.id).catch(() => {});
+      }
       await onSaved?.(res);
     } catch (err) {
       setError(err?.message || 'Failed to save transaction changes.');
@@ -229,6 +255,12 @@ export function EditTransactionModal({
               disabled={submitting}
             />
           </FormField>
+
+          <AttachmentPicker
+            value={attachmentDataUrl}
+            onChange={setAttachmentDataUrl}
+            disabled={submitting}
+          />
 
           {error && <StateBanner kind="error" message={error} />}
 

@@ -1,19 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, RotateCcw } from 'lucide-react';
 import { Button } from './components/Button.jsx';
 import { StateBanner } from './components/StateBanner.jsx';
 import { LoginForm } from './features/auth/LoginForm.jsx';
 import { CommandResult } from './features/commands/CommandResult.jsx';
-import { ManualTransactionModal } from './features/commands/ManualTransactionModal.jsx';
-import { DashboardView } from './features/dashboard/DashboardView.jsx';
-import { SettingsView } from './features/settings/SettingsView.jsx';
+import { AppLockGate } from './features/settings/AppLockGate.jsx';
 import { AudioPlaybackControls } from './features/speech/AudioPlaybackControls.jsx';
 import { VoiceControls } from './features/voice/VoiceControls.jsx';
 import { AppShell } from './layouts/AppShell.jsx';
 import { AuthLayout } from './layouts/AuthLayout.jsx';
-import { CustomerProfilePage } from './pages/CustomerProfilePage.jsx';
-import { CustomersPage } from './pages/CustomersPage.jsx';
 import { authService } from './services/authService.js';
+import { clearBusinessMemoryCache } from './services/businessStore.js';
 import { commandService, formatPaiseToRupees } from './services/commandService.js';
 import { getSpeechStatus } from './services/speechService.js';
 import { subscribeSyncStatus } from './services/localFirstStore.js';
@@ -26,6 +23,53 @@ import {
   generateIdempotencyKey,
   transactionService,
 } from './services/transactionService.js';
+
+const DashboardView = lazy(() =>
+  import('./features/dashboard/DashboardView.jsx').then((m) => ({ default: m.DashboardView }))
+);
+const SettingsView = lazy(() =>
+  import('./features/settings/SettingsView.jsx').then((m) => ({ default: m.SettingsView }))
+);
+const CustomersPage = lazy(() =>
+  import('./pages/CustomersPage.jsx').then((m) => ({ default: m.CustomersPage }))
+);
+const CustomerProfilePage = lazy(() =>
+  import('./pages/CustomerProfilePage.jsx').then((m) => ({ default: m.CustomerProfilePage }))
+);
+const ManualTransactionModal = lazy(() =>
+  import('./features/commands/ManualTransactionModal.jsx').then((m) => ({
+    default: m.ManualTransactionModal,
+  }))
+);
+const CashbookView = lazy(() =>
+  import('./features/cashbook/CashbookView.jsx').then((m) => ({ default: m.CashbookView }))
+);
+const CollectionsView = lazy(() =>
+  import('./features/collections/CollectionsView.jsx').then((m) => ({ default: m.CollectionsView }))
+);
+const SalesPurchasesView = lazy(() =>
+  import('./features/billing/SalesPurchasesView.jsx').then((m) => ({ default: m.SalesPurchasesView }))
+);
+const InventoryView = lazy(() =>
+  import('./features/inventory/InventoryView.jsx').then((m) => ({ default: m.InventoryView }))
+);
+const SuppliersView = lazy(() =>
+  import('./features/suppliers/SuppliersView.jsx').then((m) => ({ default: m.SuppliersView }))
+);
+const ReportsView = lazy(() =>
+  import('./features/reports/ReportsView.jsx').then((m) => ({ default: m.ReportsView }))
+);
+const StaffView = lazy(() =>
+  import('./features/staff/StaffView.jsx').then((m) => ({ default: m.StaffView }))
+);
+const BusinessToolsView = lazy(() =>
+  import('./features/tools/BusinessToolsView.jsx').then((m) => ({ default: m.BusinessToolsView }))
+);
+const BusinessSwitcherModal = lazy(() =>
+  import('./features/settings/BusinessSwitcherModal.jsx').then((m) => ({
+    default: m.BusinessSwitcherModal,
+  }))
+);
 
 export function App() {
   const [health, setHealth] = useState({ state: 'checking', message: 'Checking API...' });
@@ -51,14 +95,20 @@ export function App() {
   const [savedNotice, setSavedNotice] = useState(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [smartBillCustomerId, setSmartBillCustomerId] = useState('');
+  const [smartBillOptionId, setSmartBillOptionId] = useState('');
+  const [businessSwitcherOpen, setBusinessSwitcherOpen] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [isVoiceListening, setIsVoiceListening] = useState(false);
   const [externalMicSignal, setExternalMicSignal] = useState(0);
   const [syncState, setSyncState] = useState(null);
+  const micTimerRef = useRef(null);
 
   useEffect(() => {
     const unsub = subscribeSyncStatus((snap) => setSyncState(snap));
-    return unsub;
+    return () => {
+      unsub();
+      if (micTimerRef.current) clearTimeout(micTimerRef.current);
+    };
   }, []);
 
   const loadWorkspaceData = useCallback(() => {
@@ -136,6 +186,7 @@ export function App() {
     setAuthError('');
     try {
       await authService.logout();
+      clearBusinessMemoryCache();
       setAuth((prev) => ({
         ...prev,
         authenticated: false,
@@ -165,11 +216,14 @@ export function App() {
     setParseResult(result);
   }
 
-  function handleConfirmed(saved) {
+  function handleConfirmed(saved, opts = {}) {
     setCommandError('');
     setParseResult(null);
     setRawText('');
-    setManualOpen(false);
+    if (!opts.keepOpen) {
+      setManualOpen(false);
+      setSmartBillOptionId('');
+    }
     setSavedNotice({ ...saved, undone: false });
     if (lastCommandMeta.source === 'voice') {
       const replyText = formatVoiceReply(
@@ -224,12 +278,19 @@ export function App() {
   }
 
   function handleMicAction() {
+    if (micTimerRef.current) {
+      clearTimeout(micTimerRef.current);
+      micTimerRef.current = null;
+    }
     if (activeView !== 'commands') {
       stopVoiceReply();
       setIsVoiceReplying(false);
       setActiveView('commands');
       setSelectedCustomerId(null);
-      setTimeout(() => setExternalMicSignal((n) => n + 1), 60);
+      micTimerRef.current = setTimeout(() => {
+        micTimerRef.current = null;
+        setExternalMicSignal((n) => n + 1);
+      }, 60);
     } else {
       setExternalMicSignal((n) => n + 1);
     }
@@ -293,204 +354,280 @@ export function App() {
     : '';
 
   return (
-    <AppShell
-      user={auth.user}
-      store={auth.store}
-      activeView={activeView}
-      isListening={isVoiceListening}
-      syncState={syncState}
-      onSelectView={handleSelectView}
-      onMicAction={handleMicAction}
-      onSyncNow={handleSyncNow}
-    >
-      {authError && <StateBanner kind="error" message={authError} />}
+    <AppLockGate user={auth.user} store={auth.store}>
+      <AppShell
+        user={auth.user}
+        store={auth.store}
+        activeView={activeView}
+        isListening={isVoiceListening}
+        syncState={syncState}
+        onSelectView={handleSelectView}
+        onMicAction={handleMicAction}
+        onSyncNow={handleSyncNow}
+        onOpenBusinessSwitcher={() => setBusinessSwitcherOpen(true)}
+      >
+        {authError && <StateBanner kind="error" message={authError} />}
 
-      {activeView === 'settings' ? (
-        <SettingsView
-          user={auth.user}
-          store={auth.store}
-          health={health}
-          speechStatus={speechStatus}
-          onStatusUpdated={setSpeechStatus}
-          onProfileUpdated={(res) => {
-            setAuth((prev) => ({
-              ...prev,
-              user: res?.user || prev.user,
-              store: res?.store || prev.store,
-            }));
-          }}
-          onLogout={handleLogout}
-        />
-      ) : activeView === 'dashboard' ? (
-        <DashboardView
-          customers={customers}
-          speechStatus={speechStatus}
-          onDataChanged={loadWorkspaceData}
-        />
-      ) : activeView === 'customers' ? (
-        selectedCustomerId ? (
-          <CustomerProfilePage
-            customerId={selectedCustomerId}
-            customers={customers}
-            speechStatus={speechStatus}
-            onBack={() => setSelectedCustomerId(null)}
-            onCustomerChanged={loadWorkspaceData}
-            onOpenSmartBill={(cid) => {
-              setSmartBillCustomerId(cid || '');
-              setManualOpen(true);
-            }}
-          />
-        ) : (
-          <CustomersPage
-            onSelectCustomer={(id) => setSelectedCustomerId(id)}
-            onCustomersChanged={loadWorkspaceData}
-            onOpenSmartBill={(cid) => {
-              setSmartBillCustomerId(cid || '');
-              setManualOpen(true);
-            }}
-          />
-        )
-      ) : (
-        <section className="ds-home-stage" aria-label="Voice and Typed Commands">
-          <div className="ds-row">
-            <div>
-              <h2 className="ds-card-title">Speak or Ask Your Assistant</h2>
-              <p className="ds-muted" style={{ margin: 0 }}>
-                Add customers, record udhaar/sales, check balances, undo entries, or control the app by voice.
-              </p>
-            </div>
-            <Button
-              variant="primary"
-              onClick={() => {
+        <Suspense fallback={<StateBanner kind="loading" message="Loading module..." />}>
+          {activeView === 'settings' ? (
+            <SettingsView
+              user={auth.user}
+              store={auth.store}
+              health={health}
+              speechStatus={speechStatus}
+              onStatusUpdated={setSpeechStatus}
+              onProfileUpdated={(res) => {
+                setAuth((prev) => ({
+                  ...prev,
+                  user: res?.user || prev.user,
+                  store: res?.store || prev.store,
+                }));
+              }}
+              onOpenBusinessSwitcher={() => setBusinessSwitcherOpen(true)}
+              onOpenTools={() => handleSelectView('tools')}
+              onDataChanged={loadWorkspaceData}
+              onLogout={handleLogout}
+            />
+          ) : activeView === 'dashboard' ? (
+            <DashboardView
+              user={auth.user}
+              store={auth.store}
+              customers={customers}
+              speechStatus={speechStatus}
+              onDataChanged={loadWorkspaceData}
+              onNavigate={handleSelectView}
+            />
+          ) : activeView === 'cashbook' ? (
+            <CashbookView user={auth.user} store={auth.store} />
+          ) : activeView === 'billing' ? (
+            <SalesPurchasesView
+              user={auth.user}
+              store={auth.store}
+              customers={customers}
+              onOpenSmartBill={(optId) => {
                 setSmartBillCustomerId('');
+                setSmartBillOptionId(optId || 'cash_sale');
                 setManualOpen(true);
               }}
-            >
-              <Plus size={18} aria-hidden="true" />
-              <span>Add Transaction</span>
-            </Button>
-          </div>
-
-          <VoiceControls
-            language={speechStatus?.language || 'hi'}
-            assistantState={assistantState}
-            externalMicSignal={externalMicSignal}
-            onListeningStateChange={setIsVoiceListening}
-            onParsed={handleParsed}
-            onError={(err) => setCommandError(err?.message || 'Failed to parse transcript')}
-          />
-
-          {isVoiceReplying && (
-            <StateBanner
-              kind="info"
-              message="Assistant is speaking the reply..."
-              action={
+            />
+          ) : activeView === 'collections' ? (
+            <CollectionsView
+              onSelectCustomer={(cid) => {
+                setSelectedCustomerId(cid);
+                setActiveView('customers');
+              }}
+            />
+          ) : activeView === 'inventory' ? (
+            <InventoryView user={auth.user} store={auth.store} />
+          ) : activeView === 'suppliers' ? (
+            <SuppliersView user={auth.user} store={auth.store} />
+          ) : activeView === 'reports' ? (
+            <ReportsView user={auth.user} store={auth.store} />
+          ) : activeView === 'staff' ? (
+            <StaffView user={auth.user} store={auth.store} />
+          ) : activeView === 'tools' ? (
+            <BusinessToolsView />
+          ) : activeView === 'customers' ? (
+            selectedCustomerId ? (
+              <CustomerProfilePage
+                customerId={selectedCustomerId}
+                customers={customers}
+                user={auth.user}
+                store={auth.store}
+                speechStatus={speechStatus}
+                onBack={() => setSelectedCustomerId(null)}
+                onCustomerChanged={loadWorkspaceData}
+                onOpenSmartBill={(cid) => {
+                  setSmartBillCustomerId(cid || '');
+                  setSmartBillOptionId('');
+                  setManualOpen(true);
+                }}
+              />
+            ) : (
+              <CustomersPage
+                onSelectCustomer={(id) => setSelectedCustomerId(id)}
+                onCustomersChanged={loadWorkspaceData}
+                onOpenSmartBill={(cid) => {
+                  setSmartBillCustomerId(cid || '');
+                  setSmartBillOptionId('');
+                  setManualOpen(true);
+                }}
+              />
+            )
+          ) : (
+            <section className="ds-home-stage" aria-label="Voice and Typed Commands">
+              <div className="ds-row">
+                <div>
+                  <h2 className="ds-card-title">Speak or Ask Your Assistant</h2>
+                  <p className="ds-muted" style={{ margin: 0 }}>
+                    Add customers, record udhaar/sales, manage stock, check balances, or control the app by voice.
+                  </p>
+                </div>
                 <Button
-                  variant="secondary"
-                  size="sm"
+                  variant="primary"
                   onClick={() => {
-                    stopVoiceReply();
-                    setIsVoiceReplying(false);
+                    setSmartBillCustomerId('');
+                    setSmartBillOptionId('');
+                    setManualOpen(true);
                   }}
                 >
-                  Stop Speaking
+                  <Plus size={18} aria-hidden="true" />
+                  <span>Add Transaction</span>
                 </Button>
-              }
-            />
-          )}
+              </div>
 
-          {commandError && <StateBanner kind="error" message={commandError} />}
+              <VoiceControls
+                language={speechStatus?.language || 'hi'}
+                assistantState={assistantState}
+                externalMicSignal={externalMicSignal}
+                onListeningStateChange={setIsVoiceListening}
+                onParsed={handleParsed}
+                onError={(err) => setCommandError(err?.message || 'Failed to parse transcript')}
+              />
 
-          {savedNotice && (
-            <StateBanner
-              kind={savedNotice.undone ? 'warning' : 'success'}
-              title={
-                savedNotice.undone
-                  ? 'Transaction reversed (Undo completed).'
-                  : 'Ho gaya! Transaction successfully save ho gaya.'
-              }
-              message={
-                savedNotice.undone
-                  ? 'A linked reversal counter-entry has been added to the ledger.'
-                  : savedNotice.transaction?.customerName
-                    ? `${savedNotice.transaction.customerName} updated balance: ${formatPaiseToRupees(savedNotice.customerBalance?.balancePaise ?? 0)}`
-                    : `${savedNotice.transaction?.type} of ${formatPaiseToRupees(savedNotice.transaction?.amountPaise ?? 0)} recorded.`
-              }
-              action={
-                !savedNotice.undone ? (
-                  <div className="ds-actions">
-                    <AudioPlaybackControls
-                      text={savedSpeechText}
-                      speechStatus={speechStatus}
-                      label="Speak Confirmation"
-                    />
+              {isVoiceReplying && (
+                <StateBanner
+                  kind="info"
+                  message="Assistant is speaking the reply..."
+                  action={
                     <Button
                       variant="secondary"
                       size="sm"
-                      loading={undoing}
-                      onClick={handleUndoSaved}
+                      onClick={() => {
+                        stopVoiceReply();
+                        setIsVoiceReplying(false);
+                      }}
                     >
-                      <RotateCcw size={14} aria-hidden="true" />
-                      <span>Undo</span>
+                      Stop Speaking
                     </Button>
-                  </div>
-                ) : null
-              }
+                  }
+                />
+              )}
+
+              {commandError && <StateBanner kind="error" message={commandError} />}
+
+              {savedNotice && (
+                <StateBanner
+                  kind={savedNotice.undone ? 'warning' : 'success'}
+                  title={
+                    savedNotice.undone
+                      ? 'Transaction reversed (Undo completed).'
+                      : 'Ho gaya! Transaction successfully save ho gaya.'
+                  }
+                  message={
+                    savedNotice.undone
+                      ? 'A linked reversal counter-entry has been added to the ledger.'
+                      : savedNotice.transaction?.customerName
+                        ? `${savedNotice.transaction.customerName} updated balance: ${formatPaiseToRupees(savedNotice.customerBalance?.balancePaise ?? 0)}`
+                        : `${savedNotice.transaction?.type} of ${formatPaiseToRupees(savedNotice.transaction?.amountPaise ?? 0)} recorded.`
+                  }
+                  action={
+                    !savedNotice.undone ? (
+                      <div className="ds-actions">
+                        <AudioPlaybackControls
+                          text={savedSpeechText}
+                          speechStatus={speechStatus}
+                          label="Speak Confirmation"
+                        />
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={undoing}
+                          onClick={handleUndoSaved}
+                        >
+                          <RotateCcw size={14} aria-hidden="true" />
+                          <span>Undo</span>
+                        </Button>
+                      </div>
+                    ) : null
+                  }
+                />
+              )}
+
+              <CommandResult
+                result={parseResult}
+                rawText={rawText}
+                customers={customers}
+                user={auth.user}
+                store={auth.store}
+                speechStatus={speechStatus}
+                voiceReplyMeta={lastCommandMeta}
+                onVoiceReplyState={setIsVoiceReplying}
+                onFollowUpResult={(res, text) => handleParsed(res, text, lastCommandMeta)}
+                onConfirmed={handleConfirmed}
+                onClear={() => {
+                  stopVoiceReply();
+                  setIsVoiceReplying(false);
+                  setParseResult(null);
+                  setCommandError('');
+                }}
+                onError={(err) => setCommandError(err?.message || 'Command processing failed')}
+                onNavigate={(view) => handleSelectView(view)}
+                onOpenCustomer={(custId) => {
+                  setSelectedCustomerId(custId);
+                  setActiveView('customers');
+                }}
+                onOpenManualModal={() => {
+                  setSmartBillCustomerId('');
+                  setSmartBillOptionId('');
+                  setManualOpen(true);
+                }}
+                onWorkspaceChanged={loadWorkspaceData}
+                onSpeechSettingsChanged={setSpeechStatus}
+                onRunCommand={async (cmdText) => {
+                  try {
+                    const res = await commandService.parseCommand(cmdText);
+                    handleParsed(res, cmdText);
+                  } catch (err) {
+                    setCommandError(err?.message || 'Command failed');
+                  }
+                }}
+              />
+            </section>
+          )}
+
+          {manualOpen && (
+            <ManualTransactionModal
+              open={manualOpen}
+              customers={customers}
+              user={auth.user}
+              store={auth.store}
+              speechStatus={speechStatus}
+              initialCustomerId={smartBillCustomerId}
+              initialOptionId={smartBillOptionId}
+              onConfirmed={handleConfirmed}
+              onClose={() => {
+                setManualOpen(false);
+                setSmartBillCustomerId('');
+                setSmartBillOptionId('');
+              }}
             />
           )}
 
-          <CommandResult
-            result={parseResult}
-            rawText={rawText}
-            customers={customers}
-            speechStatus={speechStatus}
-            voiceReplyMeta={lastCommandMeta}
-            onVoiceReplyState={setIsVoiceReplying}
-            onFollowUpResult={(res, text) => handleParsed(res, text, lastCommandMeta)}
-            onConfirmed={handleConfirmed}
-            onClear={() => {
-              stopVoiceReply();
-              setIsVoiceReplying(false);
-              setParseResult(null);
-              setCommandError('');
-            }}
-            onError={(err) => setCommandError(err?.message || 'Command processing failed')}
-            onNavigate={(view) => handleSelectView(view)}
-            onOpenCustomer={(custId) => {
-              setSelectedCustomerId(custId);
-              setActiveView('customers');
-            }}
-            onOpenManualModal={() => {
-              setSmartBillCustomerId('');
-              setManualOpen(true);
-            }}
-            onWorkspaceChanged={loadWorkspaceData}
-            onSpeechSettingsChanged={setSpeechStatus}
-            onRunCommand={async (cmdText) => {
-              try {
-                const res = await commandService.parseCommand(cmdText);
-                handleParsed(res, cmdText);
-              } catch (err) {
-                setCommandError(err?.message || 'Command failed');
-              }
-            }}
-          />
-        </section>
-      )}
-
-      <ManualTransactionModal
-        open={manualOpen}
-        customers={customers}
-        speechStatus={speechStatus}
-        initialCustomerId={smartBillCustomerId}
-        onConfirmed={(saved) => {
-          handleConfirmed(saved);
-        }}
-        onClose={() => {
-          setManualOpen(false);
-          setSmartBillCustomerId('');
-        }}
-      />
-    </AppShell>
+          {businessSwitcherOpen && (
+            <BusinessSwitcherModal
+              open={businessSwitcherOpen}
+              activeStore={auth.store}
+              onStoreChanged={async (nextStore) => {
+                stopVoiceReply();
+                setIsVoiceReplying(false);
+                setParseResult(null);
+                setRawText('');
+                setSavedNotice(null);
+                setCommandError('');
+                setManualOpen(false);
+                setSmartBillCustomerId('');
+                setSmartBillOptionId('');
+                setCustomers([]);
+                setSelectedCustomerId(null);
+                setAuth((prev) => ({ ...prev, store: nextStore }));
+                await loadWorkspaceData();
+              }}
+              onClose={() => setBusinessSwitcherOpen(false)}
+            />
+          )}
+        </Suspense>
+      </AppShell>
+    </AppLockGate>
   );
 }

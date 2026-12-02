@@ -42,21 +42,38 @@ export const transactionService = {
       ? firebaseLedgerApi.getCustomer(customerId)
       : authRequest(`/api/customers/${encodeURIComponent(customerId)}`),
 
-  createCustomer: ({ name, phone }) =>
+  createCustomer: ({ name, phone, address, notes, dueDate }) =>
     IS_FIREBASE_MODE
-      ? firebaseLedgerApi.createCustomer({ name, phone })
+      ? firebaseLedgerApi.createCustomer({ name, phone, address, notes, dueDate })
       : authRequest('/api/customers', {
           method: 'POST',
-          body: JSON.stringify({ name, phone: phone || null }),
+          body: JSON.stringify({
+            name,
+            phone: phone || null,
+            ...(address ? { address } : {}),
+            ...(notes ? { notes } : {}),
+            ...(dueDate ? { dueDate } : {}),
+          }),
         }),
 
-  updateCustomer: (customerId, { name, phone }) =>
+  updateCustomer: (customerId, { name, phone, address, notes, dueDate }) =>
     IS_FIREBASE_MODE
-      ? firebaseLedgerApi.updateCustomer(customerId, { name, phone })
+      ? firebaseLedgerApi.updateCustomer(customerId, { name, phone, address, notes, dueDate })
       : authRequest(`/api/customers/${encodeURIComponent(customerId)}`, {
           method: 'PATCH',
-          body: JSON.stringify({ name, phone: phone || null }),
+          body: JSON.stringify({
+            ...(name !== undefined ? { name } : {}),
+            ...(phone !== undefined ? { phone: phone || null } : {}),
+            ...(address !== undefined ? { address } : {}),
+            ...(notes !== undefined ? { notes } : {}),
+            ...(dueDate !== undefined ? { dueDate } : {}),
+          }),
         }),
+
+  getAllTransactions: (opts = {}) =>
+    IS_FIREBASE_MODE
+      ? firebaseLedgerApi.getAllStoreTransactions(opts)
+      : authRequest('/api/dashboard/recent-transactions?page=1&limit=100'),
 
   archiveCustomer: (customerId) =>
     IS_FIREBASE_MODE

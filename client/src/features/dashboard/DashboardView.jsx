@@ -1,8 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart2,
+  Boxes,
+  Calculator,
+  CalendarClock,
+  ShoppingBag,
+  Truck,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { loadBusinessData } from '../../services/businessStore.js';
 import { formatPaiseToRupees } from '../../services/commandService.js';
 import { dashboardService, getTodayIstDate } from '../../services/dashboardService.js';
 import { AudioPlaybackControls } from '../speech/AudioPlaybackControls.jsx';
@@ -10,11 +22,23 @@ import { DailySummaryCard } from './DailySummaryCard.jsx';
 import { DashboardAnalytics } from './DashboardAnalytics.jsx';
 import { RecentTransactionsList } from './RecentTransactionsList.jsx';
 
-export function DashboardView({ customers, speechStatus, onDataChanged }) {
+const QUICK_MODULE_SHORTCUTS = [
+  { id: 'cashbook', label: 'Cashbook (Galla)', Icon: Wallet },
+  { id: 'billing', label: 'Sales & Bills', Icon: ShoppingBag },
+  { id: 'collections', label: 'Collections & Pay', Icon: CalendarClock },
+  { id: 'inventory', label: 'Inventory Stock', Icon: Boxes },
+  { id: 'suppliers', label: 'Suppliers Khata', Icon: Truck },
+  { id: 'reports', label: 'Reports & Export', Icon: BarChart2 },
+  { id: 'staff', label: 'Staff & Salary', Icon: Users },
+  { id: 'tools', label: 'Tools & Help', Icon: Calculator },
+];
+
+export function DashboardView({ user, store, customers, speechStatus, onDataChanged, onNavigate }) {
   const [istDate, setIstDate] = useState(() => getTodayIstDate());
   const [summary, setSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState('');
+  const [lowStockItems, setLowStockItems] = useState([]);
 
   const [page, setPage] = useState(1);
   const [transactions, setTransactions] = useState([]);
@@ -26,6 +50,17 @@ export function DashboardView({ customers, speechStatus, onDataChanged }) {
   const [lookupCustomerId, setLookupCustomerId] = useState('');
   const [lookupResult, setLookupResult] = useState(null);
   const [lookupError, setLookupError] = useState('');
+
+  useEffect(() => {
+    loadBusinessData(user?.id, store?.id)
+      .then((b) => {
+        const low = (b?.products || []).filter(
+          (p) => !p.archivedAt && Number(p.currentStock) <= Number(p.lowStockThreshold || 0)
+        );
+        setLowStockItems(low);
+      })
+      .catch(() => {});
+  }, [user?.id, store?.id, analyticsTick]);
 
   const loadSummary = useCallback(async () => {
     setSummaryLoading(true);
@@ -77,6 +112,43 @@ export function DashboardView({ customers, speechStatus, onDataChanged }) {
 
   return (
     <section className="ds-stack" aria-label="Store Dashboard">
+      {lowStockItems.length > 0 && (
+        <StateBanner
+          kind="warning"
+          title={`Low Stock Alert (${lowStockItems.length} product${lowStockItems.length > 1 ? 's' : ''})`}
+          message={lowStockItems
+            .slice(0, 3)
+            .map((p) => `${p.name}: ${p.currentStock} ${p.unit} left`)
+            .join(' · ')}
+          action={
+            onNavigate ? (
+              <Button variant="secondary" size="sm" onClick={() => onNavigate('inventory')}>
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>Restock</span>
+              </Button>
+            ) : null
+          }
+        />
+      )}
+
+      {onNavigate && (
+        <Card title="Business Tools & Modules" subtitle="Quick access to every Khatabook-style register & tool">
+          <div className="ds-tools-quick-grid">
+            {QUICK_MODULE_SHORTCUTS.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className="ds-quick-tool-btn"
+                onClick={() => onNavigate(id)}
+              >
+                <Icon size={20} color="var(--ds-primary)" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <DailySummaryCard
         summary={summary}
         istDate={istDate}
@@ -84,6 +156,7 @@ export function DashboardView({ customers, speechStatus, onDataChanged }) {
         error={summaryError}
         speechStatus={speechStatus}
         onDateChange={setIstDate}
+        onNavigate={onNavigate}
       />
 
       <DashboardAnalytics refreshTrigger={analyticsTick} />
@@ -150,6 +223,8 @@ export function DashboardView({ customers, speechStatus, onDataChanged }) {
       <RecentTransactionsList
         transactions={transactions}
         customers={customers}
+        user={user}
+        store={store}
         pagination={pagination}
         loading={txnsLoading}
         error={txnsError}
