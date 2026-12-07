@@ -101,12 +101,13 @@ export function parseRupeesInputToPaise(input) {
 }
 
 export const commandService = {
-  parseCommand: async (text) => {
+  parseCommand: async (text, options = {}) => {
     const [{ parseIntelligentCommand }, { parseCommandLocally }] = await Promise.all([
       import('./intelligentAgent.js'),
       import('./localCommandParser.js'),
     ]);
     return parseIntelligentCommand(text, {
+      currentView: options.currentView || 'commands',
       fallbackParse: (t) =>
         IS_FIREBASE_MODE
           ? parseCommandLocally(t)

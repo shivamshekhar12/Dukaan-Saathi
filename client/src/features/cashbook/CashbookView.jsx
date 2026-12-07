@@ -5,6 +5,7 @@ import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { SubPageHeader } from '../../components/SubPageHeader.jsx';
 import {
   addCashbookEntry,
   computeCashbookSummary,
@@ -21,7 +22,7 @@ import {
 } from '../../services/dateTimeUtils.js';
 import { transactionService } from '../../services/transactionService.js';
 
-export function CashbookView({ user, store }) {
+export function CashbookView({ user, store, onBack }) {
   const [period, setPeriod] = useState('today');
   const [bizState, setBizState] = useState(null);
   const [ledgerTxns, setLedgerTxns] = useState([]);
@@ -143,6 +144,11 @@ export function CashbookView({ user, store }) {
 
   return (
     <section className="ds-stack" aria-label="Cashbook and Cash Register">
+      <SubPageHeader
+        title="Cashbook (Galla Register)"
+        subtitle="Aaj ka cash Jama, Kharcha aur Galla balance"
+        onBack={onBack}
+      />
       <Card
         title={
           <span className="ds-actions">

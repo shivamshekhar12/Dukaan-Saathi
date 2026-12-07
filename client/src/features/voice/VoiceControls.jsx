@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Globe } from 'lucide-react';
+import { Globe, Mic, Square } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
+import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { IS_FIREBASE_MODE } from '../../services/firebaseClient.js';
 import { isBrowserGeminiConfigured } from '../../services/geminiKeyStorage.js';
@@ -23,7 +24,6 @@ import {
   detectResponseLocale,
   stopVoiceReply,
 } from '../../services/voiceResponder.js';
-import { MicrophoneButton } from './MicrophoneButton.jsx';
 import { RecordingState } from './RecordingState.jsx';
 import { TranscriptEditor } from './TranscriptEditor.jsx';
 
@@ -47,6 +47,7 @@ function formatElapsed(seconds) {
 
 export function VoiceControls({
   language = 'hi',
+  currentView = 'commands',
   assistantState = 'idle',
   externalMicSignal = 0,
   onListeningStateChange,
@@ -358,6 +359,25 @@ export function VoiceControls({
               </Badge>
             )}
             {isBrowserGeminiConfigured() && <Badge tone="info">Gemini Multilingual</Badge>}
+            <Button
+              type="button"
+              size="sm"
+              variant={recordingState === 'recording' ? 'danger' : 'primary'}
+              disabled={micDisabled}
+              onClick={handleToggleListening}
+            >
+              {recordingState === 'recording' ? (
+                <>
+                  <Square size={14} aria-hidden="true" />
+                  <span>Stop Mic</span>
+                </>
+              ) : (
+                <>
+                  <Mic size={14} aria-hidden="true" />
+                  <span>Speak</span>
+                </>
+              )}
+            </Button>
           </div>
         }
       >
@@ -369,8 +389,7 @@ export function VoiceControls({
             </label>
             <select
               id="voice-locale-select"
-              className="ds-select"
-              style={{ width: 'auto', minWidth: '185px' }}
+              className="ds-select ds-select--filter"
               value={speechLocale}
               disabled={recordingState !== 'idle'}
               onChange={(e) => {
@@ -463,14 +482,9 @@ export function VoiceControls({
         </div>
       </Card>
 
-      <MicrophoneButton
-        recording={recordingState === 'recording'}
-        disabled={micDisabled}
-        onToggle={handleToggleListening}
-      />
-
       <TranscriptEditor
         transcript={transcript}
+        currentView={currentView}
         inputSource={inputSource}
         detectedLanguage={detectedLanguage}
         onChangeTranscript={(nextText, nextSource) => {

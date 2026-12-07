@@ -5,6 +5,7 @@ import {
   Boxes,
   Calculator,
   CalendarClock,
+  FileText,
   ShoppingBag,
   Truck,
   Users,
@@ -23,10 +24,11 @@ import { DashboardAnalytics } from './DashboardAnalytics.jsx';
 import { RecentTransactionsList } from './RecentTransactionsList.jsx';
 
 const QUICK_MODULE_SHORTCUTS = [
+  { id: 'bill_generator', label: 'Generate Bill (Bill Banao)', Icon: FileText },
   { id: 'cashbook', label: 'Cashbook (Galla)', Icon: Wallet },
-  { id: 'billing', label: 'Sales & Bills', Icon: ShoppingBag },
-  { id: 'collections', label: 'Collections & Pay', Icon: CalendarClock },
-  { id: 'inventory', label: 'Inventory Stock', Icon: Boxes },
+  { id: 'billing', label: 'Bikri & Kharid (Sales)', Icon: ShoppingBag },
+  { id: 'collections', label: 'Vasooli (Collections)', Icon: CalendarClock },
+  { id: 'inventory', label: 'Stock (Inventory)', Icon: Boxes },
   { id: 'suppliers', label: 'Suppliers Khata', Icon: Truck },
   { id: 'reports', label: 'Reports & Export', Icon: BarChart2 },
   { id: 'staff', label: 'Staff & Salary', Icon: Users },
@@ -172,7 +174,7 @@ export function DashboardView({ user, store, customers, speechStatus, onDataChan
               message="No active customers yet. Add a customer in Khata to check balances."
             />
           ) : (
-            <form className="ds-toolbar" onSubmit={handleLookupBalance}>
+            <form className="ds-toolbar" style={{ alignItems: 'flex-end' }} onSubmit={handleLookupBalance}>
               <div className="ds-toolbar-grow">
                 <FormField id="dashboard-customer-lookup" label="Select Customer">
                   <select

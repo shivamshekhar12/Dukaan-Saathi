@@ -126,8 +126,7 @@ export function KhataConversation({
             />
           </div>
           <select
-            className="ds-select"
-            style={{ width: 'auto', minWidth: '150px' }}
+            className="ds-select ds-select--filter"
             aria-label="Filter transaction type"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}

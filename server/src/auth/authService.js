@@ -4,6 +4,8 @@ import { withTransaction } from '../database/db.js';
 import * as fsRepos from '../database/firestoreRepos.js';
 import { AppError } from '../middleware/errorHandler.js';
 
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('dukaan-saathi-dummy-timing-guard', 10);
+
 export function hashPassword(password, rounds = 12) {
   return bcrypt.hashSync(password, rounds);
 }
@@ -17,6 +19,8 @@ export function verifyPassword(password, passwordHash) {
 
 export function createSession(db, userId, ttlHours = 168) {
   if (db?.isFirestore) return fsRepos.createSession(db.firestore, userId, ttlHours);
+  const nowIso = new Date().toISOString();
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
   const sessionId = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000).toISOString();
 
@@ -43,6 +47,7 @@ export function getSessionWithUser(db, sessionId) {
         u.id AS user_id,
         u.name AS user_name,
         u.email AS user_email,
+        u.phone AS user_phone,
         u.created_at AS user_created_at
       FROM sessions s
       JOIN users u ON u.id = s.user_id
@@ -66,6 +71,7 @@ export function getSessionWithUser(db, sessionId) {
       id: row.user_id,
       name: row.user_name,
       email: row.user_email,
+      phone: row.user_phone || null,
       createdAt: row.user_created_at,
     },
   };
@@ -104,10 +110,11 @@ export function loginWithPassword(db, config, email, password) {
   if (db?.isFirestore) return fsRepos.loginWithPassword(db.firestore, config, email, password);
   const normalizedEmail = email.trim().toLowerCase();
   const user = db
-    .prepare('SELECT id, name, email, password_hash, created_at FROM users WHERE email = ?')
+    .prepare('SELECT id, name, email, phone, password_hash, created_at FROM users WHERE email = ?')
     .get(normalizedEmail);
 
-  if (!user || !verifyPassword(password, user.password_hash)) {
+  const passwordMatches = verifyPassword(password, user?.password_hash || DUMMY_PASSWORD_HASH);
+  if (!user || !user.password_hash || !passwordMatches) {
     throw new AppError(401, 'invalid_credentials', 'Invalid email or password');
   }
 
@@ -128,6 +135,7 @@ export function loginWithPassword(db, config, email, password) {
       id: user.id,
       name: user.name,
       email: user.email,
+      phone: user.phone || null,
       createdAt: user.created_at,
     },
     store,
@@ -153,27 +161,47 @@ export function buildGoogleAuthUrl(config, state) {
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function defaultExchangeGoogleCode(config, code) {
-  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      code,
-      client_id: config.googleClientId,
-      client_secret: config.googleClientSecret,
-      redirect_uri: config.googleRedirectUri,
-      grant_type: 'authorization_code',
-    }),
-  });
+  let tokenResponse;
+  try {
+    tokenResponse = await fetchWithTimeout('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: config.googleClientId,
+        client_secret: config.googleClientSecret,
+        redirect_uri: config.googleRedirectUri,
+        grant_type: 'authorization_code',
+      }),
+    });
+  } catch {
+    throw new AppError(502, 'oauth_failed', 'Timed out reaching Google token endpoint');
+  }
 
   if (!tokenResponse.ok) {
     throw new AppError(401, 'oauth_failed', 'Failed to exchange Google authorization code');
   }
 
   const tokenData = await tokenResponse.json();
-  const userInfoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-    headers: { Authorization: `Bearer ${tokenData.access_token}` },
-  });
+  let userInfoRes;
+  try {
+    userInfoRes = await fetchWithTimeout('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+  } catch {
+    throw new AppError(502, 'oauth_failed', 'Timed out fetching Google user profile');
+  }
 
   if (!userInfoRes.ok) {
     throw new AppError(401, 'oauth_failed', 'Failed to fetch Google user profile');
@@ -183,15 +211,19 @@ async function defaultExchangeGoogleCode(config, code) {
   if (!profile?.sub || !profile?.email) {
     throw new AppError(400, 'oauth_invalid_profile', 'Google account did not return sub and email');
   }
+  if (profile.email_verified !== true) {
+    throw new AppError(403, 'oauth_email_unverified', 'Google account email must be verified');
+  }
 
   return {
     sub: profile.sub,
     email: profile.email,
     name: profile.name || profile.email.split('@')[0],
+    emailVerified: true,
   };
 }
 
-function provisionEmptyStoreUser(db, { name, email, googleSubject = null, storeName }) {
+export function provisionEmptyStoreUser(db, { name, email, googleSubject = null, storeName }) {
   const now = new Date().toISOString();
   const userId = crypto.randomUUID();
   const storeId = crypto.randomUUID();
@@ -260,13 +292,34 @@ export async function authenticateGoogleUser(
   if (!profile?.sub || !profile?.email) {
     throw new AppError(400, 'oauth_invalid_profile', 'Google profile missing required fields');
   }
+  if (
+    profile.email_verified === false ||
+    profile.emailVerified === false ||
+    (profile.email_verified !== undefined && profile.email_verified !== true) ||
+    (profile.emailVerified !== undefined && profile.emailVerified !== true)
+  ) {
+    throw new AppError(403, 'oauth_email_unverified', 'Google account email must be verified');
+  }
 
   const email = profile.email.trim().toLowerCase();
   const displayName = (profile.name || email.split('@')[0]).trim();
 
   let user = db
-    .prepare('SELECT id, name, email, created_at FROM users WHERE google_subject = ? OR email = ?')
-    .get(profile.sub, email);
+    .prepare('SELECT id, name, email, phone, google_subject, created_at FROM users WHERE google_subject = ?')
+    .get(profile.sub);
+
+  if (!user) {
+    user = db
+      .prepare('SELECT id, name, email, phone, google_subject, created_at FROM users WHERE email = ?')
+      .get(email);
+    if (user && user.google_subject && user.google_subject !== profile.sub) {
+      throw new AppError(
+        403,
+        'oauth_subject_mismatch',
+        'This email is already linked to a different Google account'
+      );
+    }
+  }
 
   if (!user) {
     user = provisionEmptyStoreUser(db, {
@@ -275,10 +328,8 @@ export async function authenticateGoogleUser(
       googleSubject: profile.sub,
       storeName: `${displayName}'s Kirana Store`,
     });
-  } else {
-    db.prepare(
-      'UPDATE users SET google_subject = COALESCE(google_subject, ?) WHERE id = ?'
-    ).run(profile.sub, user.id);
+  } else if (!user.google_subject) {
+    db.prepare('UPDATE users SET google_subject = ? WHERE id = ?').run(profile.sub, user.id);
   }
 
   const store = getUserStoreMembership(db, user.id);
@@ -298,6 +349,7 @@ export async function authenticateGoogleUser(
       id: user.id,
       name: user.name,
       email: user.email,
+      phone: user.phone || null,
       createdAt: user.created_at,
     },
     store,

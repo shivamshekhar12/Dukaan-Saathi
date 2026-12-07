@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BarChart3 } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
-import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 import { formatPaiseToRupees } from '../../services/commandService.js';
@@ -9,6 +8,7 @@ import { dashboardService } from '../../services/dashboardService.js';
 
 export function DashboardAnalytics({ refreshTrigger = 0 }) {
   const [days, setDays] = useState(7);
+  const [metric, setMetric] = useState('sales'); // 'sales' | 'count'
   const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -46,6 +46,7 @@ export function DashboardAnalytics({ refreshTrigger = 0 }) {
   const popularTypes = analytics?.popularTypes || [];
 
   const maxSales = Math.max(1, ...series.map((d) => Math.max(0, d.salesPaise)));
+  const maxCount = Math.max(1, ...series.map((d) => Math.max(0, d.transactionCount || 0)));
   const selectedPoint =
     activeBarIndex !== null && series[activeBarIndex] ? series[activeBarIndex] : null;
 
@@ -63,21 +64,39 @@ export function DashboardAnalytics({ refreshTrigger = 0 }) {
       }
       subtitle="Computed directly from your stored ledger entries (Sales shown are gross revenue, not profit)."
       actions={
-        <div className="ds-actions" role="group" aria-label="Analytics Date Range">
-          <Button
-            variant={days === 7 ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setDays(7)}
-          >
-            7 Days
-          </Button>
-          <Button
-            variant={days === 30 ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setDays(30)}
-          >
-            30 Days
-          </Button>
+        <div className="ds-actions">
+          <div className="ds-segmented ds-segmented--light" role="group" aria-label="Analytics Date Range">
+            <button
+              type="button"
+              className={`ds-segmented-btn ${days === 7 ? 'ds-segmented-btn--active' : ''}`}
+              onClick={() => setDays(7)}
+            >
+              7 Days
+            </button>
+            <button
+              type="button"
+              className={`ds-segmented-btn ${days === 30 ? 'ds-segmented-btn--active' : ''}`}
+              onClick={() => setDays(30)}
+            >
+              30 Days
+            </button>
+          </div>
+          <div className="ds-segmented" role="group" aria-label="Analytics Metric">
+            <button
+              type="button"
+              className={`ds-segmented-btn ${metric === 'sales' ? 'ds-segmented-btn--active' : ''}`}
+              onClick={() => setMetric('sales')}
+            >
+              Sales (₹)
+            </button>
+            <button
+              type="button"
+              className={`ds-segmented-btn ${metric === 'count' ? 'ds-segmented-btn--active' : ''}`}
+              onClick={() => setMetric('count')}
+            >
+              Entries
+            </button>
+          </div>
         </div>
       }
     >
@@ -93,14 +112,51 @@ export function DashboardAnalytics({ refreshTrigger = 0 }) {
           />
         ) : (
           <>
-            <div className="ds-chart-panel">
-              <div className="ds-row" style={{ marginBottom: '0.5rem' }}>
-                <strong>Daily Sales Trend ({formatPaiseToRupees(totals.salesPaise)})</strong>
+            <div className="ds-chart-panel" style={{ background: 'var(--ds-surface)' }}>
+              <div className="ds-row" style={{ marginBottom: '0.65rem' }}>
+                <div className="ds-actions" style={{ gap: '0.75rem' }}>
+                  <strong>
+                    {metric === 'sales'
+                      ? `Daily Gross Sales (${formatPaiseToRupees(totals.salesPaise)})`
+                      : `Daily Ledger Entries (${totals.transactionCount})`}
+                  </strong>
+                  {metric === 'sales' && (
+                    <span className="ds-actions ds-muted" style={{ fontSize: '0.75rem', gap: '0.65rem' }}>
+                      <span className="ds-actions" style={{ gap: '0.3rem' }}>
+                        <span
+                          style={{
+                            width: '9px',
+                            height: '9px',
+                            borderRadius: '9999px',
+                            background: 'var(--ds-primary)',
+                            display: 'inline-block',
+                          }}
+                        />
+                        Cash
+                      </span>
+                      <span className="ds-actions" style={{ gap: '0.3rem' }}>
+                        <span
+                          style={{
+                            width: '9px',
+                            height: '9px',
+                            borderRadius: '9999px',
+                            background: '#16a34a',
+                            display: 'inline-block',
+                          }}
+                        />
+                        UPI
+                      </span>
+                    </span>
+                  )}
+                </div>
+
                 {selectedPoint ? (
                   <span className="ds-chart-tooltip">
-                    {selectedPoint.label}: <strong>{formatPaiseToRupees(selectedPoint.salesPaise)}</strong>{' '}
-                    (Cash {formatPaiseToRupees(selectedPoint.cashSalesPaise)} · UPI{' '}
-                    {formatPaiseToRupees(selectedPoint.upiSalesPaise)})
+                    {selectedPoint.label}:{' '}
+                    <strong>{formatPaiseToRupees(selectedPoint.salesPaise)}</strong> (Cash{' '}
+                    {formatPaiseToRupees(selectedPoint.cashSalesPaise)} · UPI{' '}
+                    {formatPaiseToRupees(selectedPoint.upiSalesPaise)} ·{' '}
+                    {selectedPoint.transactionCount || 0} entries)
                   </span>
                 ) : (
                   <span className="ds-muted">Tap or hover a bar to inspect daily total</span>
@@ -113,7 +169,9 @@ export function DashboardAnalytics({ refreshTrigger = 0 }) {
                 aria-label={`Bar chart showing daily sales over the last ${days} days`}
               >
                 {series.map((pt, idx) => {
-                  const pct = Math.max(0, Math.round((Math.max(0, pt.salesPaise) / maxSales) * 100));
+                  const val = metric === 'sales' ? Math.max(0, pt.salesPaise) : Math.max(0, pt.transactionCount || 0);
+                  const maxVal = metric === 'sales' ? maxSales : maxCount;
+                  const pct = Math.max(0, Math.round((val / maxVal) * 100));
                   const cashPct =
                     pt.salesPaise > 0
                       ? Math.round((Math.max(0, pt.cashSalesPaise) / pt.salesPaise) * 100)
@@ -127,14 +185,14 @@ export function DashboardAnalytics({ refreshTrigger = 0 }) {
                       onMouseEnter={() => setActiveBarIndex(idx)}
                       onFocus={() => setActiveBarIndex(idx)}
                       onClick={() => setActiveBarIndex(idx)}
-                      aria-label={`${pt.date}: Sales ${formatPaiseToRupees(pt.salesPaise)}`}
+                      aria-label={`${pt.date}: Sales ${formatPaiseToRupees(pt.salesPaise)}, ${pt.transactionCount || 0} entries`}
                     >
                       <div className="ds-bar-track">
                         <div
                           className="ds-bar-fill ds-bar-fill--blue"
-                          style={{ height: `${pt.salesPaise > 0 ? Math.max(6, pct) : 0}%` }}
+                          style={{ height: `${val > 0 ? Math.max(6, pct) : 0}%` }}
                         >
-                          {pt.upiSalesPaise > 0 && (
+                          {metric === 'sales' && pt.upiSalesPaise > 0 && (
                             <span
                               className="ds-bar-upi-slice"
                               style={{ height: `${Math.max(0, 100 - cashPct)}%` }}
@@ -185,16 +243,16 @@ export function DashboardAnalytics({ refreshTrigger = 0 }) {
               </div>
 
               <div className="ds-compare-card">
-                <div className="ds-field-label">Gross Sales vs Business Expenses</div>
+                <div className="ds-field-label">Gross Sales (Revenue) vs Business Expenses</div>
                 <div className="ds-compare-row">
-                  <span>Total Sales (Revenue)</span>
-                  <strong className="ds-tx-amount--blue">
+                  <span>Total Sales (Gross Revenue)</span>
+                  <strong className="ds-tx-amount--green">
                     {formatPaiseToRupees(totals.salesPaise)}
                   </strong>
                 </div>
                 <div className="ds-progress-track">
                   <div
-                    className="ds-progress-fill ds-progress-fill--blue"
+                    className="ds-progress-fill ds-progress-fill--green"
                     style={{
                       width: `${totals.salesPaise > 0 ? Math.max(4, Math.round((totals.salesPaise / salesVsExpenseMax) * 100)) : 0}%`,
                     }}

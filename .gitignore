@@ -11,3 +11,4 @@ functions/.env*
 functions/node_modules/
 functions/server_src/
 .firebase/
+client/.env*.local

@@ -10,7 +10,7 @@ export function DukaanSaathiLogo({ size = 48 }) {
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      <rect width="48" height="48" rx="12" fill="#146356" />
+      <rect width="48" height="48" rx="12" fill="#145338" />
       <rect x="11" y="10" width="26" height="28" rx="4" fill="#FFFFFF" fillOpacity="0.16" />
       <path
         d="M15 13.5C15 12.1193 16.1193 11 17.5 11H33V35H17.5C16.1193 35 15 33.8807 15 32.5V13.5Z"
@@ -18,11 +18,11 @@ export function DukaanSaathiLogo({ size = 48 }) {
       />
       <path
         d="M15 32.5C15 31.1193 16.1193 30 17.5 30H33V35H17.5C16.1193 35 15 33.8807 15 32.5Z"
-        fill="#E6F4F1"
+        fill="#DCFCE7"
       />
       <path
         d="M20.5 17H28.5M20.5 20.5H28.5M22.5 17C24.433 17 26 18.567 26 20.5C26 22.433 24.433 24 22.5 24H20.5L26.5 28"
-        stroke="#146356"
+        stroke="#145338"
         strokeWidth="2.1"
         strokeLinecap="round"
         strokeLinejoin="round"

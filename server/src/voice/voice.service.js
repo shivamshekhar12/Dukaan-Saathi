@@ -115,7 +115,7 @@ export async function transcribeStoreAudio({
 
   validateWavBuffer(fileBuffer, { maxDurationSec: config.voiceMaxDurationSec });
 
-  const { customers } = listCustomers(db, storeId, {
+  const { customers } = await listCustomers(db, storeId, {
     includeArchived: false,
     limit: 100,
     offset: 0,

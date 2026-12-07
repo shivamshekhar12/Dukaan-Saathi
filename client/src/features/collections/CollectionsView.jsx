@@ -5,6 +5,7 @@ import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { SubPageHeader } from '../../components/SubPageHeader.jsx';
 import { formatPaiseToRupees } from '../../services/commandService.js';
 import { formatIstDateTime, formatIstShortDate, getTodayIstDate } from '../../services/dateTimeUtils.js';
 import { getTransactionPresentation } from '../../services/transactionPresentation.js';
@@ -15,7 +16,7 @@ import {
   buildWhatsAppUrl,
 } from '../../utils/phoneUtils.js';
 
-export function CollectionsView({ onSelectCustomer }) {
+export function CollectionsView({ onSelectCustomer, onBack }) {
   const [sectionTab, setSectionTab] = useState('planner'); // 'planner' | 'payments'
   const [statusTab, setStatusTab] = useState('pending'); // 'pending' | 'today' | 'upcoming' | 'overdue'
   const [sortBy, setSortBy] = useState('highest');
@@ -146,6 +147,11 @@ export function CollectionsView({ onSelectCustomer }) {
 
   return (
     <section className="ds-stack" aria-label="Collections and Payments">
+      <SubPageHeader
+        title="Vasooli & Reminders (Collections)"
+        subtitle="Baaki Udhaar list aur WhatsApp/SMS reminders"
+        onBack={onBack}
+      />
       <Card
         title={
           <span className="ds-actions">
@@ -199,8 +205,7 @@ export function CollectionsView({ onSelectCustomer }) {
                 </div>
 
                 <select
-                  className="ds-select"
-                  style={{ width: 'auto', minWidth: '180px' }}
+                  className="ds-select ds-select--filter"
                   aria-label="Sort pending customers"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}

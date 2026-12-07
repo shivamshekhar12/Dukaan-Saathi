@@ -10,7 +10,10 @@ import {
   loginWithPassword,
   logoutSession,
 } from '../auth/authService.js';
+import { normalizeIndianPhone, requestPhoneOtp, verifyPhoneOtp } from '../auth/otpService.js';
 import { isGoogleOAuthConfigured } from '../config/env.js';
+import * as fsRepos from '../database/firestoreRepos.js';
+import { AppError } from '../middleware/errorHandler.js';
 import { SESSION_COOKIE_NAME } from '../middleware/auth.js';
 import {
   CSRF_COOKIE_NAME,
@@ -33,10 +36,26 @@ const GoogleCallbackQuerySchema = z.object({
   state: z.string().min(1).max(256),
 });
 
-const UpdateProfileSchema = z.object({
-  name: z.string().trim().min(1, 'Full name is required').max(120),
-  shopName: z.string().trim().min(1, 'Shop name is required').max(120),
-  phone: z.string().trim().max(30).optional().nullable(),
+const UpdateProfileSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Full name is required').max(120).optional(),
+    shopName: z.string().trim().min(1, 'Shop name is required').max(120).optional(),
+    phone: z.string().trim().max(30).optional().nullable(),
+  })
+  .refine(
+    (v) => v.name !== undefined || v.shopName !== undefined || v.phone !== undefined,
+    { message: 'At least one profile field must be provided' }
+  );
+
+const OtpRequestSchema = z.object({
+  phone: z.string().trim().min(10, 'Enter 10-digit Indian mobile number').max(20),
+});
+
+const OtpVerifySchema = z.object({
+  phone: z.string().trim().min(10, 'Enter 10-digit Indian mobile number').max(20),
+  otp: z.string().trim().regex(/^\d{6}$/, 'Enter 6-digit OTP'),
+  name: z.string().trim().max(120).optional(),
+  shopName: z.string().trim().max(120).optional(),
 });
 
 export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
@@ -47,6 +66,24 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
     windowMs: config.authRateLimitWindowMs,
     max: config.authRateLimitMax,
   });
+
+  const emailLoginRateLimiter = createRateLimiter({
+    windowMs: config.authRateLimitWindowMs,
+    max: config.authRateLimitMax,
+    keyGenerator: (req) => `email:${String(req.body?.email || req.ip || 'unknown').trim().toLowerCase()}`,
+  });
+
+  const logoutRateLimiter = createRateLimiter({
+    windowMs: config.authRateLimitWindowMs,
+    max: Math.max(30, config.authRateLimitMax * 3),
+  });
+
+  async function revokeExistingSession(req) {
+    const oldSessionId = req.cookies?.[SESSION_COOKIE_NAME];
+    if (oldSessionId) {
+      await logoutSession(db, oldSessionId);
+    }
+  }
 
   function setSessionCookie(res, sessionId) {
     res.cookie(SESSION_COOKIE_NAME, sessionId, {
@@ -72,29 +109,37 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
     });
   }
 
-  router.post('/login', authRateLimiter, validateBody(LoginBodySchema), async (req, res, next) => {
-    try {
-      const { email, password } = req.validatedBody;
-      const result = await loginWithPassword(db, config, email, password);
+  router.post(
+    '/login',
+    authRateLimiter,
+    emailLoginRateLimiter,
+    validateBody(LoginBodySchema),
+    async (req, res, next) => {
+      try {
+        const { email, password } = req.validatedBody;
+        const result = await loginWithPassword(db, config, email, password);
+        await revokeExistingSession(req);
 
-      setSessionCookie(res, result.sessionId);
-      setCsrfCookie(res, generateCsrfToken(), config);
+        setSessionCookie(res, result.sessionId);
+        setCsrfCookie(res, generateCsrfToken(), config);
 
-      return res.json({
-        authenticated: true,
-        user: result.user,
-        store: result.store,
-        oauth: {
-          googleEnabled: isGoogleOAuthConfigured(config),
-        },
-      });
-    } catch (err) {
-      return next(err);
+        return res.json({
+          authenticated: true,
+          user: result.user,
+          store: result.store,
+          oauth: {
+            googleEnabled: isGoogleOAuthConfigured(config),
+          },
+        });
+      } catch (err) {
+        return next(err);
+      }
     }
-  });
+  );
 
-  router.post('/guest', authRateLimiter, async (_req, res, next) => {
+  router.post('/guest', authRateLimiter, async (req, res, next) => {
     try {
+      await revokeExistingSession(req);
       const result = await loginAsGuest(db, config);
 
       setSessionCookie(res, result.sessionId);
@@ -113,7 +158,7 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
     }
   });
 
-  router.post('/logout', requireCsrf, async (req, res, next) => {
+  router.post('/logout', logoutRateLimiter, requireCsrf, async (req, res, next) => {
     try {
       const sessionId = req.cookies?.[SESSION_COOKIE_NAME];
       await logoutSession(db, sessionId);
@@ -190,15 +235,81 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
           });
         }
 
-        const { name, shopName } = req.validatedBody;
-        if (!db?.isFirestore) {
-          db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, session.user.id);
-          db.prepare('UPDATE stores SET name = ? WHERE id = ?').run(shopName, store.id);
+        const { name, shopName, phone } = req.validatedBody;
+        if (shopName !== undefined && store.role !== 'owner') {
+          return res.status(403).json({
+            error: 'forbidden_store_rename',
+            message: 'Only the store owner can rename the shop.',
+          });
+        }
+
+        let nextPhone = session.user.phone ?? null;
+        let phoneProvided = false;
+        if (phone !== undefined) {
+          phoneProvided = true;
+          const trimmedPhone = phone === null ? '' : String(phone).trim();
+          if (!trimmedPhone) {
+            nextPhone = null;
+          } else {
+            const digits = trimmedPhone.replace(/[^\d]/g, '');
+            if (
+              digits.length === 10 ||
+              (digits.length === 12 && digits.startsWith('91')) ||
+              (digits.length === 11 && digits.startsWith('0'))
+            ) {
+              nextPhone = normalizeIndianPhone(trimmedPhone);
+            } else if (/^\+[1-9]\d{7,14}$/.test(trimmedPhone)) {
+              nextPhone = trimmedPhone;
+            } else {
+              throw new AppError(
+                400,
+                'invalid_phone',
+                'Enter a valid 10-digit Indian mobile number (+91) or E.164 phone number'
+              );
+            }
+          }
+        }
+
+        const nextName = name !== undefined ? name : session.user.name;
+        const nextShopName = shopName !== undefined ? shopName : store.name;
+
+        if (db?.isFirestore) {
+          await fsRepos.updateUserProfile(db.firestore, session.user.id, store.id, {
+            name: name !== undefined ? nextName : undefined,
+            shopName: shopName !== undefined ? nextShopName : undefined,
+            phone: phoneProvided ? nextPhone : undefined,
+          });
+        } else {
+          if (phoneProvided && nextPhone) {
+            const collision = db
+              .prepare('SELECT id FROM users WHERE phone = ? AND id != ?')
+              .get(nextPhone, session.user.id);
+            if (collision) {
+              return res.status(409).json({
+                error: 'phone_already_in_use',
+                message: 'This phone number is already linked to another account.',
+              });
+            }
+          }
+          if (name !== undefined && phoneProvided) {
+            db.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').run(
+              nextName,
+              nextPhone,
+              session.user.id
+            );
+          } else if (name !== undefined) {
+            db.prepare('UPDATE users SET name = ? WHERE id = ?').run(nextName, session.user.id);
+          } else if (phoneProvided) {
+            db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(nextPhone, session.user.id);
+          }
+          if (shopName !== undefined) {
+            db.prepare('UPDATE stores SET name = ? WHERE id = ?').run(nextShopName, store.id);
+          }
         }
 
         return res.json({
-          user: { ...session.user, name },
-          store: { ...store, name: shopName },
+          user: { ...session.user, name: nextName, phone: nextPhone },
+          store: { ...store, name: nextShopName },
         });
       } catch (err) {
         return next(err);
@@ -260,6 +371,7 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
           });
         }
 
+        await revokeExistingSession(req);
         const result = await authenticateGoogleUser(db, config, code, {
           exchangeGoogleCode: googleOAuthClient?.exchangeCode,
         });
@@ -268,6 +380,46 @@ export function createAuthRoutes({ db, config, googleOAuthClient } = {}) {
         setCsrfCookie(res, generateCsrfToken(), config);
 
         return res.redirect('/');
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/otp/request',
+    authRateLimiter,
+    validateBody(OtpRequestSchema),
+    async (req, res, next) => {
+      try {
+        const result = await requestPhoneOtp(db, config, req.validatedBody);
+        return res.json(result);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.post(
+    '/otp/verify',
+    authRateLimiter,
+    validateBody(OtpVerifySchema),
+    async (req, res, next) => {
+      try {
+        await revokeExistingSession(req);
+        const result = await verifyPhoneOtp(db, config, req.validatedBody);
+        setSessionCookie(res, result.sessionId);
+        setCsrfCookie(res, generateCsrfToken(), config);
+
+        return res.json({
+          authenticated: true,
+          isNewUser: result.isNewUser,
+          user: result.user,
+          store: result.store,
+          oauth: {
+            googleEnabled: isGoogleOAuthConfigured(config),
+          },
+        });
       } catch (err) {
         return next(err);
       }

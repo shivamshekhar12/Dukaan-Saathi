@@ -1,4 +1,5 @@
 import { createTransaction, getCustomerBalance } from '../ledger/ledgerService.js';
+import { reconcileCustomerReminders } from '../reminders/reminderService.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { CreateTransactionSchema } from '../validators/transaction.schema.js';
 
@@ -23,6 +24,10 @@ export async function confirmTransaction({ db, storeId, payload }) {
   const customerBalance = transaction.customerId
     ? await getCustomerBalance(db, storeId, transaction.customerId)
     : null;
+
+  if (transaction.customerId && !db?.isFirestore) {
+    reconcileCustomerReminders(db, storeId, transaction.customerId);
+  }
 
   return {
     transaction,

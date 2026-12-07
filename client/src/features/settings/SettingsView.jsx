@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  BellRing,
   Building2,
   Download,
   Globe,
@@ -40,6 +41,7 @@ import {
 import { FUTURE_REGIONAL_LANGUAGES } from '../../services/i18n.js';
 import { updateSpeechSettings } from '../../services/speechService.js';
 import { transactionService } from '../../services/transactionService.js';
+import { upgradeService } from '../../services/upgradeService.js';
 import { downloadBlob } from '../../utils/exportUtils.js';
 
 export function SettingsView({
@@ -82,14 +84,36 @@ export function SettingsView({
   const [dataErr, setDataErr] = useState('');
   const [confirmPermItem, setConfirmPermItem] = useState(null);
 
+  // Automatic Udhaar Reminders state
+  const [reminderEnabled, setReminderEnabled] = useState(false);
+  const [reminderIntervalDays, setReminderIntervalDays] = useState('3');
+  const [reminderChannel, setReminderChannel] = useState('sms');
+  const [messagingStatus, setMessagingStatus] = useState(null);
+  const [reminderLogs, setReminderLogs] = useState([]);
+  const [reminderSaving, setReminderSaving] = useState(false);
+  const [reminderRunning, setReminderRunning] = useState(false);
+  const [reminderMsg, setReminderMsg] = useState('');
+  const [reminderErr, setReminderErr] = useState('');
+
   const loadSettingsExtras = useCallback(async () => {
     try {
-      const [b, custRes] = await Promise.all([
+      const [b, custRes, remSettingsRes, remLogsRes] = await Promise.all([
         loadBusinessData(user?.id, store?.id),
         transactionService.listCustomers({ includeArchived: true, limit: 100 }).catch(() => ({ customers: [] })),
+        upgradeService.getReminderSettings({ uid: user?.id, storeId: store?.id }).catch(() => null),
+        upgradeService.getReminderLogs({ uid: user?.id, storeId: store?.id }).catch(() => ({ logs: [] })),
       ]);
       setBizData(b);
       setArchivedCustomers((custRes?.customers || []).filter((c) => Boolean(c.archivedAt)));
+      if (remSettingsRes?.settings) {
+        setReminderEnabled(Boolean(remSettingsRes.settings.enabled));
+        setReminderIntervalDays(String(remSettingsRes.settings.intervalDays || 3));
+        setReminderChannel(remSettingsRes.settings.channel || 'sms');
+      }
+      if (remSettingsRes?.messaging) {
+        setMessagingStatus(remSettingsRes.messaging);
+      }
+      setReminderLogs(remLogsRes?.logs || []);
     } catch {
       // Ignore background extras load failure
     }
@@ -432,6 +456,193 @@ export function SettingsView({
             </dl>
           </div>
         )}
+      </Card>
+
+      <Card
+        title={
+          <span className="ds-actions">
+            <BellRing size={18} color="var(--ds-primary)" aria-hidden="true" />
+            <span>Automatic Udhaar Reminders</span>
+          </span>
+        }
+        subtitle="Automatically remind customers about baaki Udhaar after configured days. Full jama hote hi reminder band ho jayega."
+        actions={
+          <Badge tone={reminderEnabled ? 'success' : 'neutral'}>
+            {reminderEnabled ? 'ON' : 'OFF'}
+          </Badge>
+        }
+      >
+        <div className="ds-stack ds-stack--sm">
+          {messagingStatus && !messagingStatus.configured && (
+            <StateBanner
+              kind="warning"
+              title="SMS / WhatsApp Provider Not Configured"
+              message="Twilio SMS/WhatsApp credentials (.env mein TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_SMS_FROM) set karne par hi real auto-SMS jayega. Tab tak manual WhatsApp/SMS Vasooli page se bhej sakte hain."
+            />
+          )}
+
+          <div className="ds-row">
+            <div>
+              <div className="ds-field-label">Auto Udhaar Reminder</div>
+              <p className="ds-muted" style={{ margin: 0 }}>
+                {reminderEnabled
+                  ? `Har ${reminderIntervalDays || 3} din mein baaki udhaar par automatic yaad dilana chalu hai.`
+                  : 'Automatic udhaar reminder abhi band hai.'}
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant={reminderEnabled ? 'secondary' : 'primary'}
+              disabled={reminderSaving}
+              onClick={async () => {
+                setReminderSaving(true);
+                setReminderErr('');
+                setReminderMsg('');
+                try {
+                  const next = !reminderEnabled;
+                  const res = await upgradeService.updateReminderSettings({
+                    uid: user?.id,
+                    storeId: store?.id,
+                    enabled: next,
+                    intervalDays: Math.min(90, Math.max(1, Number(reminderIntervalDays) || 3)),
+                    channel: reminderChannel,
+                  });
+                  setReminderEnabled(Boolean(res?.settings?.enabled ?? next));
+                  setReminderMsg(next ? 'Auto Udhaar Reminder ON ho gaya.' : 'Auto Udhaar Reminder OFF ho gaya.');
+                } catch (err) {
+                  setReminderErr(err?.message || 'Unable to update reminder toggle');
+                } finally {
+                  setReminderSaving(false);
+                }
+              }}
+            >
+              {reminderEnabled ? 'Turn OFF' : 'Turn ON'}
+            </Button>
+          </div>
+
+          <form
+            className="ds-grid-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setReminderSaving(true);
+              setReminderErr('');
+              setReminderMsg('');
+              try {
+                const days = Math.min(90, Math.max(1, Math.round(Number(reminderIntervalDays) || 3)));
+                setReminderIntervalDays(String(days));
+                const res = await upgradeService.updateReminderSettings({
+                  uid: user?.id,
+                  storeId: store?.id,
+                  enabled: reminderEnabled,
+                  intervalDays: days,
+                  channel: reminderChannel,
+                });
+                if (res?.settings) {
+                  setReminderIntervalDays(String(res.settings.intervalDays || 3));
+                }
+                setReminderMsg(`Reminder period (${days} days) aur channel save ho gaya.`);
+              } catch (err) {
+                setReminderErr(err?.message || 'Reminder settings save nahi ho sakin');
+              } finally {
+                setReminderSaving(false);
+              }
+            }}
+          >
+            <FormField id="reminder-interval-days" label="Reminder Period (Days, Default 3)">
+              <input
+                id="reminder-interval-days"
+                type="number"
+                min="1"
+                max="90"
+                className="ds-input"
+                value={reminderIntervalDays}
+                onChange={(e) => setReminderIntervalDays(e.target.value)}
+              />
+            </FormField>
+
+            <FormField id="reminder-channel" label="Delivery Channel">
+              <select
+                id="reminder-channel"
+                className="ds-select"
+                value={reminderChannel}
+                onChange={(e) => setReminderChannel(e.target.value)}
+              >
+                <option value="sms">SMS</option>
+                <option value="whatsapp">WhatsApp</option>
+              </select>
+            </FormField>
+
+            <div className="ds-actions" style={{ gridColumn: '1 / -1' }}>
+              <Button type="submit" variant="primary" size="sm" loading={reminderSaving}>
+                Save Reminder Settings
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={reminderRunning}
+                onClick={async () => {
+                  setReminderRunning(true);
+                  setReminderErr('');
+                  setReminderMsg('');
+                  try {
+                    const res = await upgradeService.runReminders({ uid: user?.id, storeId: store?.id });
+                    if (!res?.providerConfigured) {
+                      setReminderErr(
+                        'Messaging provider configured nahi hai — real SMS/WhatsApp nahi bheja gaya.'
+                      );
+                    } else {
+                      setReminderMsg(
+                        `Check complete: ${res.sentCount} reminders sent, ${res.skippedCount} skipped, ${res.failedCount} failed.`
+                      );
+                    }
+                    await loadSettingsExtras();
+                  } catch (err) {
+                    setReminderErr(err?.message || 'Reminder run failed');
+                  } finally {
+                    setReminderRunning(false);
+                  }
+                }}
+              >
+                Check &amp; Send Due Reminders
+              </Button>
+            </div>
+          </form>
+
+          {reminderMsg && <StateBanner kind="success" message={reminderMsg} />}
+          {reminderErr && <StateBanner kind="error" message={reminderErr} />}
+
+          {reminderLogs.length > 0 && (
+            <div className="ds-stack ds-stack--sm">
+              <strong>Recent Reminder History</strong>
+              {reminderLogs.slice(0, 5).map((log) => (
+                <div key={log.id} className="ds-txn-row">
+                  <div>
+                    <div className="ds-txn-title">
+                      {log.customerName} — {formatPaiseToRupees(log.duePaise)}
+                    </div>
+                    <div className="ds-muted">
+                      {formatIstDateTime(log.sentAt)} • {log.channel?.toUpperCase()}
+                      {log.cancelledAt ? ' • Cancelled (Paid in full)' : ''}
+                    </div>
+                  </div>
+                  <Badge
+                    tone={
+                      log.cancelledAt
+                        ? 'neutral'
+                        : log.status === 'sent'
+                        ? 'success'
+                        : 'warning'
+                    }
+                  >
+                    {log.cancelledAt ? 'Cancelled' : log.status}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </Card>
 
       <Card

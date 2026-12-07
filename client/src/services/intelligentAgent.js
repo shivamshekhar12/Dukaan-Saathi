@@ -117,7 +117,14 @@ function parseUndoLastCommand(text) {
 
 function parseNavigationCommand(text) {
   const t = text.toLowerCase().trim();
-  if (/\b(?:add transaction|manual transaction|new bill|bill form)\b.*\b(?:open|kholo|show|dikhao)\b|\b(?:open|kholo)\b.*\b(?:add transaction|manual form|bill form)\b/.test(t)) {
+  if (
+    /\b(?:generate bill|bill banao|invoice banao|naya bill|new invoice|pdf bill|gst bill|bill generator)\b/i.test(
+      t
+    )
+  ) {
+    return { target: 'bill_generator', label: 'Generate Bill (Bill Banao)' };
+  }
+  if (/\b(?:add transaction|manual transaction|bill form)\b.*\b(?:open|kholo|show|dikhao)\b|\b(?:open|kholo)\b.*\b(?:add transaction|manual form|bill form)\b/.test(t)) {
     return { target: 'manual_modal', label: 'Manual Transaction Form' };
   }
   if (/\b(?:open|go to|show|kholo|dikhao|jao)\b.*\b(?:dashboard|summary|home|cashbook|galla|inventory|stock|suppliers?|collections?|reports?|staff|tools|help|sales|purchases|billing|settings|khata|speak)\b|\b(?:dashboard|settings|khata|speak|cashbook|galla|inventory|stock|suppliers?|collections?|reports?|staff|tools|sales|purchases)\s+(?:kholo|dikhao|open)\b/.test(t)) {
@@ -133,6 +140,125 @@ function parseNavigationCommand(text) {
     if (/\bsettings?\b/.test(t)) return { target: 'settings', label: 'Settings' };
     if (/\b(?:speak|home|mic)\b/.test(t)) return { target: 'commands', label: 'Speak (Home)' };
     if (/\b(?:khata|customers?)\b/.test(t)) return { target: 'customers', label: 'Khata' };
+  }
+  return null;
+}
+
+const VIEW_CONTEXT_HELP = {
+  commands:
+    'Aap abhi Speak (Voice Assistant) screen par hain. Yahan mic ya type karke bol sakte hain: Udhaar likhna, Jama lena, Cash/UPI bikri, Stock add karna, Bill banana, ya kisi feature ke baare mein poochhna.',
+  dashboard:
+    'Aap Dashboard par hain. Yahan aaj ki Bikri, Udhaar, Kharcha, Cashbook (Galla), Generate Bill, Inventory, Suppliers aur Reports ke shortcuts aur live charts dikhte hain.',
+  customers:
+    'Aap Khata (Customers) section mein hain. Yahan naye grahak add kar sakte hain, unka Baaki Udhaar dekh sakte hain, aur card par click karke poora khata khol sakte hain.',
+  bill_generator:
+    'Aap Generate Bill page par hain. Yahan grahak chunein, multiple items (Rate, Discount %, editable GST %) jodein, aur GST Invoice / Bill of Supply / Simple Receipt ka PDF download ya WhatsApp share karein.',
+  cashbook:
+    'Aap Cashbook (Galla Register) par hain. Yahan sirf nagad cash (Cash In / Cash Out) aur galla balance track hota hai — UPI aur Udhaar alag rehte hain.',
+  billing:
+    'Aap Bikri & Kharid (Sales & Bills) page par hain. Yahan saari sales aur purchases dikhti hain aur upar Generate Bill se PDF bill bana sakte hain.',
+  collections:
+    'Aap Vasooli (Collections & Payments) par hain. Yahan due udhaar list milti hai jahan se WhatsApp/SMS reminder bhej sakte hain.',
+  inventory:
+    'Aap Stock & Inventory page par hain. Yahan saman ki ginti, low-stock alerts aur stock-in / stock-out entries manage hoti hain.',
+  suppliers:
+    'Aap Suppliers Khata mein hain. Yahan wholesalers se kharida maal aur unko diya payment track hota hai.',
+  reports:
+    'Aap Reports & Statements mein hain. Yahan Bikri, Udhaar aur Galla report date filter ke saath CSV, Excel ya Print mein nikal sakte hain.',
+  staff:
+    'Aap Staff & Salary page par hain. Yahan dukaan ke staff ki attendance aur salary payments track hoti hain.',
+  tools:
+    'Aap Business Tools & Help mein hain. Yahan editable GST % Calculator, Simple Interest/EMI calculator aur FAQ milte hain.',
+  settings:
+    'Aap Settings & Profile page par hain. Yahan apna Profile, Dukaan ka naam, Phone, Automatic Udhaar Reminders (default 3 days), App Lock PIN aur Backup manage kar sakte hain.',
+};
+
+const FEATURE_HOWTO_KB = [
+  {
+    re: /\b(?:what is this|this page|this screen|current page|is page|yahan kya|yeh page|page help)\b|(?:इस पेज|यहाँ क्या)/iu,
+    build: (currentView) => ({
+      title: 'Is Screen ki Jaankari (Page Help)',
+      answer: VIEW_CONTEXT_HELP[currentView] || VIEW_CONTEXT_HELP.commands,
+      actionTarget: null,
+      actionLabel: null,
+    }),
+  },
+  {
+    re: /\b(?:how to|kaise|kya hai|explain|meaning|matlab|samjhao)\b.*\b(?:udhaar|udhar|jama|baaki|baki)\b|\b(?:udhaar|jama|baaki)\s+(?:kya hota hai|kya hai|meaning|matlab)\b/i,
+    build: () => ({
+      title: 'Udhaar, Jama aur Baaki ka Matlab',
+      answer:
+        'Udhaar = Grahak ko bina abhi paise liye diya gaya saman (aapko milna baaki hai). Jama = Grahak ne jo paise wapas diye (udhaar kam hota hai). Baaki = Total bacha hua hisaab jo grahak se lena hai.',
+      actionTarget: 'customers',
+      actionLabel: 'Open Khata',
+    }),
+  },
+  {
+    re: /\b(?:how to|kaise|kya hai|explain|meaning|matlab|samjhao)\b.*\b(?:bikri|sale|kharcha|expense|galla|cashbook)\b/i,
+    build: () => ({
+      title: 'Bikri, Kharcha aur Galla (Cashbook)',
+      answer:
+        'Bikri (Sale) = Aapki total dukaan ki sale (Cash ya UPI). Kharcha (Expense) = Dukaan ka kharch jaise bijli, kiraya, chai. Galla (Cashbook) = Aapke cash drawer mein bacha hua asli nagad cash — ismein UPI transactions add nahi hote.',
+      actionTarget: 'cashbook',
+      actionLabel: 'Open Cashbook (Galla)',
+    }),
+  },
+  {
+    re: /\b(?:how to|kaise|kya hai|explain|samjhao)\b.*\b(?:bill|invoice|pdf|gstin|gst)\b/i,
+    build: () => ({
+      title: 'Digital Bill / PDF Invoice aur GST kaise banayein?',
+      answer:
+        'Dashboard ya Khata se "Generate Bill" kholein. Format chunein (GST Invoice, Bill of Supply ya Simple Receipt), customer select karein, items ke rate, discount aur koi bhi GST % number daalein. "Generate Bill & Save" dabakar PDF download ya WhatsApp share karein. Agar bill Udhaar par hai toh baaki rashi apne-aap customer khate mein jud jaati hai.',
+      actionTarget: 'bill_generator',
+      actionLabel: 'Open Generate Bill',
+    }),
+  },
+  {
+    re: /\b(?:how to|kaise|kya hai|explain|samjhao)\b.*\b(?:reminder|auto reminder|automatic reminder|vasooli)\b/i,
+    build: () => ({
+      title: 'Automatic Udhaar Reminders kaise kaam karte hain?',
+      answer:
+        'Settings mein "Automatic Udhaar Reminders" ko ON karein aur reminder period (default 3 days) set karein. Jinka udhaar baaki hoga unhe automatic reminder jayega (Twilio SMS/WhatsApp configured hone par), aur customer ke poora udhaar jama karte hi reminder apne-aap band ho jayega.',
+      actionTarget: 'settings',
+      actionLabel: 'Open Reminder Settings',
+    }),
+  },
+  {
+    re: /\b(?:how to|kaise|kya hai|explain|samjhao)\b.*\b(?:otp|phone login|mobile login|profile|logout)\b/i,
+    build: () => ({
+      title: 'Phone OTP Login aur Profile Management',
+      answer:
+        'Login screen par "Phone OTP (+91)" tab mein apna 10-digit mobile number daalkar OTP se login ya naya account bana sakte hain. Login ke baad upar right side mein Profile icon par click karke apna Profile edit ya Logout kar sakte hain.',
+      actionTarget: 'settings',
+      actionLabel: 'Open Profile Settings',
+    }),
+  },
+  {
+    re: /\b(?:how to|kaise|kya hai|explain|samjhao)\b.*\b(?:khata|customer|stock|inventory|supplier|staff|report|backup)\b/i,
+    build: () => ({
+      title: 'Dukaan Saathi ke Saare Features kaise use karein?',
+      answer:
+        'Dashboard par har business module ka shortcut hai: Khata (grahak udhaar/jama), Generate Bill (PDF invoice), Cashbook (nagad galla), Inventory (maal/low-stock), Suppliers (wholesalers), Vasooli (collections), Reports (CSV/Excel/Print), Staff (haziri/salary), aur Tools (GST/EMI calculator). Har sub-page ke upar Back button se wapas Dashboard aa sakte hain.',
+      actionTarget: 'dashboard',
+      actionLabel: 'Go to Dashboard',
+    }),
+  },
+];
+
+function parseAppAssistantQuestion(text, currentView = 'commands') {
+  for (const entry of FEATURE_HOWTO_KB) {
+    if (entry.re.test(text)) {
+      const info = entry.build(currentView);
+      return {
+        intent: 'insight',
+        status: 'ready',
+        insight: {
+          type: 'assistant_answer',
+          ...info,
+        },
+        spokenReply: info.answer,
+      };
+    }
   }
   return null;
 }
@@ -162,6 +288,7 @@ function parseSettingsCommand(text) {
 export async function parseIntelligentCommand(
   rawText,
   {
+    currentView = 'commands',
     listCustomers = (opts) => transactionService.listCustomers(opts),
     getRecentTransactions = (opts) => dashboardService.getRecentTransactions(opts),
     fallbackParse = (t) => parseCommandLocally(t),
@@ -179,6 +306,7 @@ export async function parseIntelligentCommand(
       ]);
       return await parseWithGemini({
         text,
+        currentView,
         allCustomers,
         recentTransactions: recentRes.transactions || [],
         speechLocale: getPreferredSpeechLocale(),
@@ -187,6 +315,10 @@ export async function parseIntelligentCommand(
       // Fall back cleanly to deterministic offline multilingual parser
     }
   }
+
+  // 0. Context-aware App Guide, Feature How-To & Accounting Term Explanation
+  const appGuide = parseAppAssistantQuestion(text, currentView);
+  if (appGuide) return appGuide;
 
   // 1. Help / What can you do?
   if (

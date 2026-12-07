@@ -21,11 +21,36 @@ export function openDatabase(dbPath) {
   return db;
 }
 
+const txDepthMap = new WeakMap();
+
 /**
- * Runs a callback inside an explicit SQLite transaction.
+ * Runs a callback inside an explicit SQLite transaction, using SAVEPOINTs
+ * transparently if nested inside an active withTransaction call.
  */
 export function withTransaction(db, fn) {
+  const depth = txDepthMap.get(db) || 0;
+  if (depth > 0) {
+    const spName = `ds_sp_${depth}`;
+    db.exec(`SAVEPOINT ${spName};`);
+    txDepthMap.set(db, depth + 1);
+    try {
+      const result = fn();
+      db.exec(`RELEASE SAVEPOINT ${spName};`);
+      return result;
+    } catch (err) {
+      try {
+        db.exec(`ROLLBACK TO SAVEPOINT ${spName}; RELEASE SAVEPOINT ${spName};`);
+      } catch {
+        // Ignore rollback error if transaction was already aborted
+      }
+      throw err;
+    } finally {
+      txDepthMap.set(db, depth);
+    }
+  }
+
   db.exec('BEGIN IMMEDIATE;');
+  txDepthMap.set(db, 1);
   try {
     const result = fn();
     db.exec('COMMIT;');
@@ -37,5 +62,7 @@ export function withTransaction(db, fn) {
       // Ignore rollback error if transaction was already closed
     }
     throw err;
+  } finally {
+    txDepthMap.set(db, 0);
   }
 }

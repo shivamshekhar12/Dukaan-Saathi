@@ -100,7 +100,7 @@ export function createTransactionsRoutes({ db }) {
           payload
         );
         const customerBalance = transaction.customerId
-          ? getCustomerBalance(db, req.storeId, transaction.customerId)
+          ? await getCustomerBalance(db, req.storeId, transaction.customerId)
           : null;
         return res.status(created ? 201 : 200).json({
           transaction,

@@ -138,4 +138,28 @@ describe('UI Redesign & Feature Enhancements', () => {
       db.close();
     }
   });
+
+  it('SuppliersView renders Edit Supplier modal unconditionally, and PurchaseBillWorkspace + Digital Slip enhancements are wired', () => {
+    const suppliersSrc = readClient('features/suppliers/SuppliersView.jsx');
+    const detailBranchIdx = suppliersSrc.indexOf('selectedSupplier && selectedBalance ?');
+    const formModalIdx = suppliersSrc.indexOf('aria-label="Supplier Form"');
+    assert.ok(detailBranchIdx > 0, 'SuppliersView should render detail branch');
+    assert.ok(formModalIdx > detailBranchIdx, 'Supplier Form modal must render outside detail branch so Edit Supplier opens immediately');
+
+    const purchaseSrc = readClient('features/billing/PurchaseBillWorkspace.jsx');
+    assert.match(purchaseSrc, /Drag & drop your bill here or browse files/);
+    assert.match(purchaseSrc, /onDragOver=\{handleDropzoneDragOver\}/);
+    assert.match(purchaseSrc, /onDrop=\{handleDropzoneDrop\}/);
+    assert.match(purchaseSrc, /validatePurchaseUploadFile/);
+    assert.match(purchaseSrc, /ds-extracted-table/);
+    assert.match(purchaseSrc, /ds-catalog-table/);
+    assert.match(purchaseSrc, /Spend \(₹\)/);
+    assert.match(purchaseSrc, /Receipts/);
+
+    const voucherSrc = readClient('features/billing/PurchaseVoucherView.jsx');
+    assert.match(voucherSrc, /TAX INVOICE \/ PURCHASE VOUCHER/);
+    assert.match(voucherSrc, /ds-voucher-paper/);
+    assert.match(voucherSrc, /Slip/);
+    assert.match(voucherSrc, /Photo/);
+  });
 });

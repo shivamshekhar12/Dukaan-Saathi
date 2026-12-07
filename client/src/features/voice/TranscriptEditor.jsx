@@ -17,6 +17,7 @@ const SMART_QUICK_COMMANDS = [
 
 export function TranscriptEditor({
   transcript = '',
+  currentView = 'commands',
   inputSource = 'typed',
   detectedLanguage,
   onChangeTranscript,
@@ -36,7 +37,7 @@ export function TranscriptEditor({
     setParsing(true);
     setLocalError('');
     try {
-      const result = await commandService.parseCommand(trimmed);
+      const result = await commandService.parseCommand(trimmed, { currentView });
       onParsed(result, trimmed, { source: effectiveSource });
     } catch (err) {
       const msg = err?.message || 'Failed to parse command';

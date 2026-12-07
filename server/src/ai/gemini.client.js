@@ -139,6 +139,7 @@ export function createGeminiClient(config) {
           lastErr = err;
           const retryable = err?.status === 503 || err?.status === 429 || err?.status === 504;
           if (!retryable || i === modelsToTry.length - 1) {
+            console.error('Gemini command parser error:', err?.message || err);
             const status =
               err?.status === 504
                 ? 504
@@ -148,7 +149,9 @@ export function createGeminiClient(config) {
             throw new AppError(
               status,
               'ai_provider_error',
-              err?.error?.message || err?.message || 'Gemini API call failed'
+              status === 504
+                ? 'AI command parsing timed out. Please try again.'
+                : 'AI command service is temporarily unavailable.'
             );
           }
         }

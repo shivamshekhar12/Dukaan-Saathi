@@ -3,6 +3,7 @@ import { BarChart2, Download, Printer } from 'lucide-react';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { SubPageHeader } from '../../components/SubPageHeader.jsx';
 import { computeCashbookSummary, loadBusinessData } from '../../services/businessStore.js';
 import { formatPaiseToRupees } from '../../services/commandService.js';
 import {
@@ -13,7 +14,7 @@ import {
 import { transactionService } from '../../services/transactionService.js';
 import { downloadBlob, escapeCsvCell, escapeExcelHtmlCell } from '../../utils/exportUtils.js';
 
-export function ReportsView({ user, store }) {
+export function ReportsView({ user, store, onBack }) {
   const [reportType, setReportType] = useState('sales');
   const [rangePreset, setRangePreset] = useState('7d');
   const [customStart, setCustomStart] = useState(() => getTodayIstDate());
@@ -170,6 +171,11 @@ export function ReportsView({ user, store }) {
 
   return (
     <section className="ds-stack" aria-label="Business Reports and Exports">
+      <SubPageHeader
+        title="Reports & Statements"
+        subtitle="Bikri, Udhaar aur Galla report CSV/Excel/Print mein nikalein"
+        onBack={onBack}
+      />
       <Card
         title={
           <span className="ds-actions">
@@ -216,7 +222,12 @@ export function ReportsView({ user, store }) {
           </div>
 
           <div className="ds-row ds-no-print">
-            <select className="ds-select" style={{ width: 'auto' }} value={rangePreset} onChange={(e) => setRangePreset(e.target.value)}>
+            <select
+              className="ds-select ds-select--filter"
+              aria-label="Select report date range"
+              value={rangePreset}
+              onChange={(e) => setRangePreset(e.target.value)}
+            >
               <option value="today">Today</option>
               <option value="yesterday">Yesterday</option>
               <option value="7d">Last 7 Days</option>

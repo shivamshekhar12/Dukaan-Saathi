@@ -5,6 +5,7 @@ import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { SubPageHeader } from '../../components/SubPageHeader.jsx';
 import {
   archiveStaffMember,
   DEFAULT_ROLE_PERMISSIONS,
@@ -25,7 +26,7 @@ const ALL_PERMISSIONS = [
   { id: 'view_reports', label: 'View Reports' },
 ];
 
-export function StaffView({ user, store }) {
+export function StaffView({ user, store, onBack }) {
   const [biz, setBiz] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -153,6 +154,11 @@ export function StaffView({ user, store }) {
 
   return (
     <section className="ds-stack" aria-label="Staff and Attendance Management">
+      <SubPageHeader
+        title="Staff & Salary Register"
+        subtitle="Staff ki haziri (attendance) aur pagar (salary) track karein"
+        onBack={onBack}
+      />
       <Card
         title={
           <span className="ds-actions">

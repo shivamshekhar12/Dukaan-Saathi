@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Archive, ArrowDown, ArrowUp, Boxes, Pencil, Plus, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowDown, ArrowUp, Boxes, Pencil, Plus, Search, X } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { SubPageHeader } from '../../components/SubPageHeader.jsx';
 import {
   archiveProduct,
   loadBusinessData,
@@ -14,7 +15,7 @@ import {
 import { formatPaiseToRupees } from '../../services/commandService.js';
 import { formatIstDateTime } from '../../services/dateTimeUtils.js';
 
-export function InventoryView({ user, store }) {
+export function InventoryView({ user, store, onBack }) {
   const [products, setProducts] = useState([]);
   const [movements, setMovements] = useState([]);
   const [search, setSearch] = useState('');
@@ -168,6 +169,11 @@ export function InventoryView({ user, store }) {
 
   return (
     <section className="ds-stack" aria-label="Inventory and Product Stock">
+      <SubPageHeader
+        title="Stock & Inventory"
+        subtitle="Maal ki ginti, low-stock alert aur stock-in / out"
+        onBack={onBack}
+      />
       <Card
         title={
           <span className="ds-actions">
@@ -205,26 +211,30 @@ export function InventoryView({ user, store }) {
             </div>
           </div>
 
-          <div className="ds-toolbar">
-            <div className="ds-toolbar-grow">
+          <div className="ds-filter-bar">
+            <div className="ds-search-box">
+              <Search size={16} className="ds-search-box-icon" aria-hidden="true" />
               <input
                 type="search"
                 className="ds-input"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search products by name, SKU, or category..."
+                aria-label="Search products"
               />
             </div>
-            <select
-              className="ds-select"
-              style={{ width: 'auto' }}
-              value={filterMode}
-              onChange={(e) => setFilterMode(e.target.value)}
-            >
-              <option value="all">All Stock</option>
-              <option value="low">Low Stock Only</option>
-              <option value="out">Out of Stock</option>
-            </select>
+            <div className="ds-filter-controls">
+              <select
+                className="ds-select ds-select--filter"
+                aria-label="Filter stock status"
+                value={filterMode}
+                onChange={(e) => setFilterMode(e.target.value)}
+              >
+                <option value="all">All Stock</option>
+                <option value="low">Low Stock Only</option>
+                <option value="out">Out of Stock</option>
+              </select>
+            </div>
           </div>
 
           {loading ? (

@@ -1,5 +1,5 @@
 export function sanitizePhoneForTel(phone) {
-  const cleaned = String(phone || '').replace(/[^\d+]/g, '');
+  const cleaned = String(phone || '').replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
   const digitsOnly = cleaned.replace(/\D/g, '');
   return digitsOnly.length >= 7 ? cleaned : null;
 }

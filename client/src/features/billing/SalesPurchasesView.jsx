@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileText, Pencil, Plus, ShoppingBag } from 'lucide-react';
+import { FileText, Pencil, Plus, Search, ShoppingBag } from 'lucide-react';
 import { Badge } from '../../components/Badge.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { SubPageHeader } from '../../components/SubPageHeader.jsx';
 import { formatPaiseToRupees } from '../../services/commandService.js';
 import { formatIstDateTime, getTodayIstDate, formatIsoToIstDate } from '../../services/dateTimeUtils.js';
 import { getTransactionPresentation } from '../../services/transactionPresentation.js';
@@ -11,7 +12,7 @@ import { transactionService } from '../../services/transactionService.js';
 import { EditTransactionModal } from '../ledger/EditTransactionModal.jsx';
 import { InvoicePreviewModal } from './InvoicePreviewModal.jsx';
 
-export function SalesPurchasesView({ user, store, customers = [], onOpenSmartBill }) {
+export function SalesPurchasesView({ user, store, customers = [], onOpenSmartBill, onOpenBillGenerator, onBack }) {
   const [mode, setMode] = useState('sales'); // 'sales' | 'purchases'
   const [search, setSearch] = useState('');
   const [subFilter, setSubFilter] = useState('all');
@@ -104,6 +105,19 @@ export function SalesPurchasesView({ user, store, customers = [], onOpenSmartBil
 
   return (
     <section className="ds-stack" aria-label="Sales and Purchases Billing">
+      <SubPageHeader
+        title="Bikri & Kharid (Sales & Bills)"
+        subtitle="Bikri, Kharid bills aur PDF invoice generate karein"
+        onBack={onBack}
+        actions={
+          onOpenBillGenerator && (
+            <Button variant="primary" size="sm" onClick={onOpenBillGenerator}>
+              <FileText size={14} aria-hidden="true" />
+              <span>Generate Bill</span>
+            </Button>
+          )
+        }
+      />
       <Card
         title={
           <span className="ds-actions">
@@ -179,33 +193,37 @@ export function SalesPurchasesView({ user, store, customers = [], onOpenSmartBil
             </div>
           )}
 
-          <div className="ds-toolbar">
-            <div className="ds-toolbar-grow">
+          <div className="ds-filter-bar">
+            <div className="ds-search-box">
+              <Search size={16} className="ds-search-box-icon" aria-hidden="true" />
               <input
                 type="search"
                 className="ds-input"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={`Search ${mode} by customer, supplier, or item...`}
+                aria-label={`Search ${mode}`}
               />
             </div>
-            <select
-              className="ds-select"
-              style={{ width: 'auto' }}
-              value={subFilter}
-              onChange={(e) => setSubFilter(e.target.value)}
-            >
-              <option value="all">All</option>
-              {mode === 'sales' ? (
-                <>
-                  <option value="cash">Cash Sales</option>
-                  <option value="upi">UPI Sales</option>
-                  <option value="credit">Credit (Udhaar) Sales</option>
-                </>
-              ) : (
-                <option value="not_purchased">Pending / Not Purchased</option>
-              )}
-            </select>
+            <div className="ds-filter-controls">
+              <select
+                className="ds-select ds-select--filter"
+                aria-label={`Filter ${mode}`}
+                value={subFilter}
+                onChange={(e) => setSubFilter(e.target.value)}
+              >
+                <option value="all">All</option>
+                {mode === 'sales' ? (
+                  <>
+                    <option value="cash">Cash Sales</option>
+                    <option value="upi">UPI Sales</option>
+                    <option value="credit">Credit (Udhaar) Sales</option>
+                  </>
+                ) : (
+                  <option value="not_purchased">Pending / Not Purchased</option>
+                )}
+              </select>
+            </div>
           </div>
 
           {loading ? (

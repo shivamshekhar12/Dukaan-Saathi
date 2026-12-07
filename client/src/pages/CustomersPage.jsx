@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { FileText, Plus } from 'lucide-react';
 import { Button } from '../components/Button.jsx';
 import { Card } from '../components/Card.jsx';
 import { StateBanner } from '../components/StateBanner.jsx';
@@ -9,7 +9,7 @@ import { CustomerList } from '../features/customers/CustomerList.jsx';
 import { ExportTransactionsButton } from '../features/export/ExportTransactionsButton.jsx';
 import { transactionService } from '../services/transactionService.js';
 
-export function CustomersPage({ onSelectCustomer, onCustomersChanged, onOpenSmartBill }) {
+export function CustomersPage({ onSelectCustomer, onCustomersChanged, onOpenSmartBill, onOpenBillGenerator }) {
   const [customers, setCustomers] = useState([]);
   const [pagination, setPagination] = useState(null);
   const [search, setSearch] = useState('');
@@ -61,6 +61,12 @@ export function CustomersPage({ onSelectCustomer, onCustomersChanged, onOpenSmar
           </p>
         </div>
         <div className="ds-actions">
+          {onOpenBillGenerator && (
+            <Button variant="secondary" size="sm" onClick={onOpenBillGenerator}>
+              <FileText size={16} aria-hidden="true" />
+              <span>Generate Bill</span>
+            </Button>
+          )}
           {onOpenSmartBill && (
             <Button variant="primary" size="sm" onClick={() => onOpenSmartBill('')}>
               <Plus size={16} aria-hidden="true" />

@@ -11,6 +11,7 @@ import { AuthLayout } from './layouts/AuthLayout.jsx';
 import { authService } from './services/authService.js';
 import { clearBusinessMemoryCache } from './services/businessStore.js';
 import { commandService, formatPaiseToRupees } from './services/commandService.js';
+import { setSessionGeminiKey } from './services/geminiKeyStorage.js';
 import { getSpeechStatus } from './services/speechService.js';
 import { subscribeSyncStatus } from './services/localFirstStore.js';
 import {
@@ -48,6 +49,9 @@ const CollectionsView = lazy(() =>
 );
 const SalesPurchasesView = lazy(() =>
   import('./features/billing/SalesPurchasesView.jsx').then((m) => ({ default: m.SalesPurchasesView }))
+);
+const BillGeneratorView = lazy(() =>
+  import('./features/billing/BillGeneratorView.jsx').then((m) => ({ default: m.BillGeneratorView }))
 );
 const InventoryView = lazy(() =>
   import('./features/inventory/InventoryView.jsx').then((m) => ({ default: m.InventoryView }))
@@ -191,6 +195,7 @@ export function App() {
     try {
       await authService.logout();
       clearBusinessMemoryCache();
+      setSessionGeminiKey('');
       setAuth((prev) => ({
         ...prev,
         authenticated: false,
@@ -369,6 +374,7 @@ export function App() {
         onMicAction={handleMicAction}
         onSyncNow={handleSyncNow}
         onOpenBusinessSwitcher={() => setBusinessSwitcherOpen(true)}
+        onLogout={handleLogout}
       >
         {authError && <StateBanner kind="error" message={authError} />}
 
@@ -401,13 +407,28 @@ export function App() {
               onDataChanged={loadWorkspaceData}
               onNavigate={handleSelectView}
             />
+          ) : activeView === 'bill_generator' ? (
+            <BillGeneratorView
+              user={auth.user}
+              store={auth.store}
+              customers={customers}
+              preselectedCustomerId={smartBillCustomerId}
+              onBack={() => handleSelectView('dashboard')}
+              onDataChanged={loadWorkspaceData}
+            />
           ) : activeView === 'cashbook' ? (
-            <CashbookView user={auth.user} store={auth.store} />
+            <CashbookView
+              user={auth.user}
+              store={auth.store}
+              onBack={() => handleSelectView('dashboard')}
+            />
           ) : activeView === 'billing' ? (
             <SalesPurchasesView
               user={auth.user}
               store={auth.store}
               customers={customers}
+              onBack={() => handleSelectView('dashboard')}
+              onOpenBillGenerator={() => handleSelectView('bill_generator')}
               onOpenSmartBill={(optId) => {
                 setSmartBillCustomerId('');
                 setSmartBillOptionId(optId || 'cash_sale');
@@ -416,21 +437,38 @@ export function App() {
             />
           ) : activeView === 'collections' ? (
             <CollectionsView
+              onBack={() => handleSelectView('dashboard')}
               onSelectCustomer={(cid) => {
                 setSelectedCustomerId(cid);
                 setActiveView('customers');
               }}
             />
           ) : activeView === 'inventory' ? (
-            <InventoryView user={auth.user} store={auth.store} />
+            <InventoryView
+              user={auth.user}
+              store={auth.store}
+              onBack={() => handleSelectView('dashboard')}
+            />
           ) : activeView === 'suppliers' ? (
-            <SuppliersView user={auth.user} store={auth.store} />
+            <SuppliersView
+              user={auth.user}
+              store={auth.store}
+              onBack={() => handleSelectView('dashboard')}
+            />
           ) : activeView === 'reports' ? (
-            <ReportsView user={auth.user} store={auth.store} />
+            <ReportsView
+              user={auth.user}
+              store={auth.store}
+              onBack={() => handleSelectView('dashboard')}
+            />
           ) : activeView === 'staff' ? (
-            <StaffView user={auth.user} store={auth.store} />
+            <StaffView
+              user={auth.user}
+              store={auth.store}
+              onBack={() => handleSelectView('dashboard')}
+            />
           ) : activeView === 'tools' ? (
-            <BusinessToolsView />
+            <BusinessToolsView onBack={() => handleSelectView('dashboard')} />
           ) : activeView === 'customers' ? (
             selectedCustomerId ? (
               <CustomerProfilePage
@@ -451,6 +489,7 @@ export function App() {
               <CustomersPage
                 onSelectCustomer={(id) => setSelectedCustomerId(id)}
                 onCustomersChanged={loadWorkspaceData}
+                onOpenBillGenerator={() => handleSelectView('bill_generator')}
                 onOpenSmartBill={(cid) => {
                   setSmartBillCustomerId(cid || '');
                   setSmartBillOptionId('');
@@ -482,6 +521,7 @@ export function App() {
 
               <VoiceControls
                 language={speechStatus?.language || 'hi'}
+                currentView={activeView}
                 assistantState={assistantState}
                 externalMicSignal={externalMicSignal}
                 onListeningStateChange={setIsVoiceListening}
@@ -581,7 +621,7 @@ export function App() {
                   onSpeechSettingsChanged={setSpeechStatus}
                   onRunCommand={async (cmdText) => {
                     try {
-                      const res = await commandService.parseCommand(cmdText);
+                      const res = await commandService.parseCommand(cmdText, { currentView: activeView });
                       handleParsed(res, cmdText);
                     } catch (err) {
                       setCommandError(err?.message || 'Command failed');

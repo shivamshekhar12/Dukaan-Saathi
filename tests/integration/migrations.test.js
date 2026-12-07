@@ -11,17 +11,17 @@ test('Module 02: migrations apply cleanly on fresh DB, record explicit schema ve
 
   try {
     const first = runMigrations(db, config.migrationsDir);
-    assert.equal(first.length, 5);
+    assert.equal(first.length, 7);
     assert.deepEqual(
       first.map((m) => m.version),
-      [1, 2, 3, 4, 5]
+      [1, 2, 3, 4, 5, 6, 7]
     );
-    assert.equal(getSchemaVersion(db), 5);
+    assert.equal(getSchemaVersion(db), 7);
 
     // Re-applying migrations is safe and applies nothing new
     const second = runMigrations(db, config.migrationsDir);
     assert.equal(second.length, 0);
-    assert.equal(getSchemaVersion(db), 5);
+    assert.equal(getSchemaVersion(db), 7);
 
     // Verify exact Module 02 + Module 03 tables
     const tables = db
@@ -33,6 +33,13 @@ test('Module 02: migrations apply cleanly on fresh DB, record explicit schema ve
 
     assert.deepEqual(tables, [
       'customers',
+      'invoices',
+      'phone_otps',
+      'purchase_item_catalogue',
+      'purchase_receipts',
+      'purchase_suppliers',
+      'reminder_logs',
+      'reminder_settings',
       'schema_migrations',
       'sessions',
       'settings',

@@ -62,6 +62,24 @@ export const authService = {
         }),
   loginWithGoogle: () =>
     IS_FIREBASE_MODE ? firebaseAuthApi.loginWithGoogle() : Promise.resolve(null),
+  requestPhoneOtp: ({ phone }) =>
+    IS_FIREBASE_MODE
+      ? Promise.reject(
+          new Error('Phone OTP requires the Express/SQLite server backend or configured Firebase Phone Auth.')
+        )
+      : authRequest('/api/auth/otp/request', {
+          method: 'POST',
+          body: JSON.stringify({ phone }),
+        }),
+  verifyPhoneOtp: ({ phone, otp, name, shopName }) =>
+    IS_FIREBASE_MODE
+      ? Promise.reject(
+          new Error('Phone OTP verification requires the Express/SQLite server backend.')
+        )
+      : authRequest('/api/auth/otp/verify', {
+          method: 'POST',
+          body: JSON.stringify({ phone, otp, name, shopName }),
+        }),
   logout: () =>
     IS_FIREBASE_MODE
       ? firebaseAuthApi.logout()

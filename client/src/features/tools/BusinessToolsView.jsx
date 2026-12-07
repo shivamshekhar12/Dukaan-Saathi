@@ -5,8 +5,9 @@ import { Button } from '../../components/Button.jsx';
 import { Card } from '../../components/Card.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { SubPageHeader } from '../../components/SubPageHeader.jsx';
 
-export function BusinessToolsView() {
+export function BusinessToolsView({ onBack }) {
   const [activeTab, setActiveTab] = useState('calculators'); // 'calculators' | 'help' | 'loans'
 
   // GST Calculator state
@@ -45,6 +46,13 @@ export function BusinessToolsView() {
 
   return (
     <section className="ds-stack" aria-label="Business Tools and Help">
+      {onBack && (
+        <SubPageHeader
+          title="Business Tools & Help"
+          subtitle="GST calculator, EMI calculator, aur Dukaan Saathi FAQ"
+          onBack={onBack}
+        />
+      )}
       <Card
         title={
           <span className="ds-actions">
@@ -74,13 +82,17 @@ export function BusinessToolsView() {
                   <input id="tool-gst-amt" type="number" className="ds-input" value={gstAmount} onChange={(e) => setGstAmount(e.target.value)} />
                 </FormField>
                 <div className="ds-grid-2">
-                  <FormField id="tool-gst-rate" label="GST Slab">
-                    <select id="tool-gst-rate" className="ds-select" value={gstRate} onChange={(e) => setGstRate(Number(e.target.value))}>
-                      <option value={5}>5%</option>
-                      <option value={12}>12%</option>
-                      <option value={18}>18%</option>
-                      <option value={28}>28%</option>
-                    </select>
+                  <FormField id="tool-gst-rate" label="GST Rate (%)">
+                    <input
+                      id="tool-gst-rate"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.5"
+                      className="ds-input"
+                      value={gstRate}
+                      onChange={(e) => setGstRate(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
+                    />
                   </FormField>
                   <FormField id="tool-gst-mode" label="Mode">
                     <select id="tool-gst-mode" className="ds-select" value={gstMode} onChange={(e) => setGstMode(e.target.value)}>

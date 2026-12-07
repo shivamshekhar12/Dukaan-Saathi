@@ -12,7 +12,24 @@ import {
 export { getSessionGeminiKey, isBrowserGeminiConfigured, setSessionGeminiKey };
 
 const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
+
+const PURCHASE_OCR_ENDPOINTS = [
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent',
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+];
+
+export function getConfiguredPurchaseOcrKey() {
+  const buildKey =
+    typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_PURCHASE_OCR_KEY
+      ? String(import.meta.env.VITE_PURCHASE_OCR_KEY).trim()
+      : '';
+  return buildKey || getSessionGeminiKey();
+}
+
+export function isPurchaseOcrConfigured() {
+  return Boolean(getConfiguredPurchaseOcrKey());
+}
 
 function buildMultilingualPrompt({ text, activeCustomers, speechLocale }) {
   const names =
@@ -361,4 +378,292 @@ export async function parseCommandWithBrowserGemini({
     mapped.spokenReply = parsed.spoken_reply;
   }
   return mapped;
+}
+
+const PURCHASE_OCR_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+
+const PURCHASE_OCR_PROMPT = [
+  'You are an expert Indian wholesale, kirana, and Mandi purchase bill OCR extractor for Dukaan Saathi.',
+  'Analyze the attached purchase bill (printed GST bill, handwritten kachha bill, or Mandi slip in English, Hindi, or regional languages).',
+  'CRITICAL ANTI-HALLUCINATION RULES:',
+  '1. Extract ONLY what is visibly legible in the document.',
+  '2. NEVER guess, invent, or hallucinate unclear numbers, digits, dates, GSTINs, or item names.',
+  '3. For any blurred, cut-off, overwritten, or unreadable value, set that field to null, set needsCorrection=true, and set its confidence below 0.65.',
+  '4. Normalize clear dates to YYYY-MM-DD when readable; otherwise null.',
+  '5. Return amounts in numeric Rupees (e.g. 450.50), NOT paise. Return confidence scores between 0.0 and 1.0.',
+  '',
+  'Return STRICT JSON matching this exact shape:',
+  '{',
+  '  "billType": "printed" | "handwritten" | "mandi_slip" | "unknown",',
+  '  "supplierName": string | null,',
+  '  "supplierPhone": string | null,',
+  '  "supplierGstin": string | null,',
+  '  "billNumber": string | null,',
+  '  "billDate": "YYYY-MM-DD" | null,',
+  '  "items": [',
+  '    {',
+  '      "name": string | null,',
+  '      "qty": number | null,',
+  '      "unit": string | null,',
+  '      "rateRupees": number | null,',
+  '      "discountPercent": number | null,',
+  '      "gstPercent": number | null,',
+  '      "lineTotalRupees": number | null,',
+  '      "confidence": number,',
+  '      "needsCorrection": boolean',
+  '    }',
+  '  ],',
+  '  "extractedSubtotalRupees": number | null,',
+  '  "extractedDiscountRupees": number | null,',
+  '  "extractedTaxRupees": number | null,',
+  '  "extractedGrandTotalRupees": number | null,',
+  '  "overallConfidence": number,',
+  '  "confidence": { "supplierName": number, "billNumber": number, "billDate": number, "grandTotal": number }',
+  '}',
+].join('\n');
+
+function toPaiseOrNull(rupees) {
+  if (rupees === null || rupees === undefined || rupees === '') return null;
+  const num = Number(rupees);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num * 100);
+}
+
+export function normalizeBrowserOcrPayload(raw = {}) {
+  const safeOverall = Math.min(1, Math.max(0, Number(raw.overallConfidence ?? 0.5) || 0));
+  const conf = raw.confidence || {};
+  const normalizedConfidence = {
+    supplierName: Math.min(1, Math.max(0, Number(conf.supplierName ?? (raw.supplierName ? 0.85 : 0.2)))),
+    billNumber: Math.min(1, Math.max(0, Number(conf.billNumber ?? (raw.billNumber ? 0.85 : 0.4)))),
+    billDate: Math.min(1, Math.max(0, Number(conf.billDate ?? (raw.billDate ? 0.85 : 0.4)))),
+    grandTotal: Math.min(
+      1,
+      Math.max(0, Number(conf.grandTotal ?? (raw.extractedGrandTotalRupees != null ? 0.85 : 0.3)))
+    ),
+  };
+
+  const items = Array.isArray(raw.items)
+    ? raw.items.map((it) => {
+        const ratePaise = toPaiseOrNull(it.rateRupees);
+        const qty =
+          it.qty != null && Number.isFinite(Number(it.qty)) && Number(it.qty) > 0
+            ? Number(it.qty)
+            : null;
+        const itemConf = Math.min(1, Math.max(0, Number(it.confidence ?? 0.6)));
+        const needsCorrection =
+          Boolean(it.needsCorrection) || !it.name || qty === null || ratePaise === null || itemConf < 0.75;
+
+        return {
+          name: it.name ? String(it.name).trim() : '',
+          qty,
+          unit: it.unit ? String(it.unit).trim() : 'pcs',
+          ratePaise,
+          discountPercent:
+            it.discountPercent != null && Number.isFinite(Number(it.discountPercent))
+              ? Math.min(100, Math.max(0, Number(it.discountPercent)))
+              : 0,
+          gstPercent:
+            it.gstPercent != null && Number.isFinite(Number(it.gstPercent))
+              ? Math.min(100, Math.max(0, Number(it.gstPercent)))
+              : 0,
+          lineTotalPaise: toPaiseOrNull(it.lineTotalRupees),
+          confidence: itemConf,
+          needsCorrection,
+        };
+      })
+    : [];
+
+  return {
+    billType: raw.billType || 'unknown',
+    supplierName: raw.supplierName ? String(raw.supplierName).trim() : null,
+    supplierPhone: raw.supplierPhone ? String(raw.supplierPhone).trim() : null,
+    supplierGstin: raw.supplierGstin ? String(raw.supplierGstin).trim().toUpperCase() : null,
+    billNumber: raw.billNumber ? String(raw.billNumber).trim() : null,
+    billDate: raw.billDate ? String(raw.billDate).trim() : null,
+    items,
+    extractedSubtotalPaise: toPaiseOrNull(raw.extractedSubtotalRupees),
+    extractedDiscountPaise: toPaiseOrNull(raw.extractedDiscountRupees),
+    extractedTaxPaise: toPaiseOrNull(raw.extractedTaxRupees),
+    extractedGrandTotalPaise: toPaiseOrNull(raw.extractedGrandTotalRupees),
+    overallConfidence: safeOverall,
+    confidence: normalizedConfidence,
+  };
+}
+
+function detectBrowserArithmeticMismatches(extracted = {}) {
+  const warnings = [];
+  const items = Array.isArray(extracted.items) ? extracted.items : [];
+  if (items.length === 0) return warnings;
+
+  let calcTaxPaise = 0;
+  let calcGrandTotalPaise = 0;
+  for (const it of items) {
+    if (it.qty == null || it.ratePaise == null) {
+      warnings.push(`Missing quantity or rate for "${it.name || 'item'}"`);
+      continue;
+    }
+    const gross = Math.round(Number(it.qty) * Number(it.ratePaise));
+    const disc = Math.round((gross * (Number(it.discountPercent) || 0)) / 100);
+    const taxable = Math.max(0, gross - disc);
+    const tax = Math.round((taxable * (Number(it.gstPercent) || 0)) / 100);
+    calcTaxPaise += tax;
+    calcGrandTotalPaise += taxable + tax;
+  }
+
+  if (
+    extracted.extractedGrandTotalPaise != null &&
+    Math.abs(Number(extracted.extractedGrandTotalPaise) - calcGrandTotalPaise) > 200
+  ) {
+    warnings.push(
+      `Bill grand total mismatch: scanned ₹${(extracted.extractedGrandTotalPaise / 100).toFixed(
+        2
+      )} vs calculated ₹${(calcGrandTotalPaise / 100).toFixed(2)}`
+    );
+  }
+  if (
+    extracted.extractedTaxPaise != null &&
+    Math.abs(Number(extracted.extractedTaxPaise) - calcTaxPaise) > 200
+  ) {
+    warnings.push(
+      `Tax mismatch: scanned ₹${(extracted.extractedTaxPaise / 100).toFixed(
+        2
+      )} vs calculated ₹${(calcTaxPaise / 100).toFixed(2)}`
+    );
+  }
+  return warnings;
+}
+
+async function readBrowserFileBase64(file) {
+  if (typeof FileReader !== 'undefined') {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read selected bill file'));
+      reader.readAsDataURL(file);
+    });
+    const commaIdx = dataUrl.indexOf(',');
+    return commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  }
+  const ab = await file.arrayBuffer();
+  const bytes = new Uint8Array(ab);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+export async function extractPurchaseReceiptWithBrowserGemini({
+  file,
+  base64Data,
+  mimeType,
+  apiKey = getConfiguredPurchaseOcrKey(),
+  fetchImpl = globalThis.fetch,
+}) {
+  if (!apiKey) {
+    throw new Error('Purchase OCR key is not configured');
+  }
+
+  const resolvedMime = mimeType || file?.type || 'image/jpeg';
+  if (!PURCHASE_OCR_MIMES.has(resolvedMime)) {
+    throw new Error('Only JPG, PNG, WebP images and PDF files are supported for AI scanning.');
+  }
+
+  const resolvedBase64 = base64Data || (file ? await readBrowserFileBase64(file) : '');
+  if (!resolvedBase64) {
+    throw new Error('Could not read purchase bill contents for scanning.');
+  }
+
+  const endpointsToTry =
+    fetchImpl === globalThis.fetch ? PURCHASE_OCR_ENDPOINTS : [PURCHASE_OCR_ENDPOINTS[0]];
+  const reqBody = JSON.stringify({
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: PURCHASE_OCR_PROMPT },
+          {
+            inline_data: {
+              mime_type: resolvedMime,
+              data: resolvedBase64,
+            },
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.1,
+    },
+  });
+
+  let response = null;
+  let lastError = null;
+  for (let i = 0; i < endpointsToTry.length; i += 1) {
+    const endpoint = endpointsToTry[i];
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 30_000) : null;
+    try {
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        signal: controller?.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: reqBody,
+      });
+      if (res.ok) {
+        response = res;
+        break;
+      }
+      const errBody = await res.json().catch(() => null);
+      const detail = errBody?.error?.message || `Gemini Vision request failed (${res.status})`;
+      lastError = new Error(detail);
+      const retryable = res.status === 404 || res.status === 429 || res.status === 503 || res.status === 504;
+      if (!retryable || i === endpointsToTry.length - 1) {
+        throw lastError;
+      }
+    } catch (err) {
+      lastError = err;
+      if (i === endpointsToTry.length - 1) {
+        throw err;
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  if (!response) {
+    throw lastError || new Error('Gemini Vision request failed');
+  }
+
+  const payload = await response.json();
+  const rawJsonText = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawJsonText) {
+    throw new Error('Gemini Vision returned an empty response');
+  }
+
+  const parsed = JSON.parse(rawJsonText);
+  const extracted = normalizeBrowserOcrPayload(parsed);
+  const arithmeticWarnings = detectBrowserArithmeticMismatches(extracted);
+
+  const lowConfidenceFields = [];
+  if (!extracted.supplierName || extracted.confidence.supplierName < 0.75) {
+    lowConfidenceFields.push('supplierName');
+  }
+  if (!extracted.billDate || extracted.confidence.billDate < 0.75) {
+    lowConfidenceFields.push('billDate');
+  }
+  if (extracted.confidence.grandTotal < 0.75) {
+    lowConfidenceFields.push('grandTotal');
+  }
+
+  return {
+    extracted,
+    arithmeticWarnings,
+    lowConfidenceFields,
+    ocrUnavailable: false,
+    provider: 'gemini-browser',
+  };
 }

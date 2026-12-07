@@ -1,8 +1,10 @@
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile as firebaseUpdateAuthProfile,
 } from 'firebase/auth';
@@ -171,52 +173,79 @@ async function ensureUserStore(db, user, preferredStoreName = null) {
   if (cachedStoreByUid.has(user.uid)) {
     return cachedStoreByUid.get(user.uid);
   }
-
-  const profileMeta = await getStoredProfileMeta(user.uid);
-  const q = query(collection(db, 'stores'), where('owner_uid', '==', user.uid));
-  const snap = await getDocs(q);
-  if (!snap.empty) {
-    const preferredDoc =
-      (profileMeta?.activeStoreId &&
-        snap.docs.find((d) => (d.data().id || d.id) === profileMeta.activeStoreId)) ||
-      snap.docs[0];
-    const resolved = mapStoreDoc(preferredDoc.data(), preferredDoc.id);
-    cachedStoreByUid.set(user.uid, resolved);
-    return resolved;
+  if (inFlightStoreFetches.has(user.uid)) {
+    return inFlightStoreFetches.get(user.uid);
   }
 
-  const storeId = newId();
-  const now = new Date().toISOString();
-  const storeName =
-    preferredStoreName ||
-    profileMeta?.shopName ||
-    (user.isAnonymous
-      ? 'Guest Kirana Store'
-      : user.displayName
-        ? `${user.displayName}'s Kirana Store`
-        : 'Dukaan Saathi Store');
+  const pendingPromise = (async () => {
+    const profileMeta = await getStoredProfileMeta(user.uid);
 
-  await setDoc(doc(db, 'stores', storeId), {
-    id: storeId,
-    owner_uid: user.uid,
-    name: storeName,
-    created_at: now,
-    updated_at: now,
-  });
+    async function queryOrProvision() {
+      const q = query(collection(db, 'stores'), where('owner_uid', '==', user.uid));
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const preferredDoc =
+          (profileMeta?.activeStoreId &&
+            snap.docs.find((d) => (d.data().id || d.id) === profileMeta.activeStoreId)) ||
+          snap.docs[0];
+        const resolved = mapStoreDoc(preferredDoc.data(), preferredDoc.id);
+        cachedStoreByUid.set(user.uid, resolved);
+        return resolved;
+      }
 
-  await setDoc(doc(db, 'settings', storeId), {
-    id: storeId,
-    owner_uid: user.uid,
-    store_id: storeId,
-    language: 'en',
-    voice_enabled: 0,
-    created_at: now,
-    updated_at: now,
-  });
+      const storeId = newId();
+      const now = new Date().toISOString();
+      const storeName =
+        preferredStoreName ||
+        profileMeta?.shopName ||
+        (user.isAnonymous
+          ? 'Guest Kirana Store'
+          : user.displayName
+            ? `${user.displayName}'s Kirana Store`
+            : 'Dukaan Saathi Store');
 
-  const createdStore = mapStoreDoc({ id: storeId, name: storeName, created_at: now }, storeId);
-  cachedStoreByUid.set(user.uid, createdStore);
-  return createdStore;
+      await setDoc(doc(db, 'stores', storeId), {
+        id: storeId,
+        owner_uid: user.uid,
+        name: storeName,
+        created_at: now,
+        updated_at: now,
+      });
+
+      await setDoc(doc(db, 'settings', storeId), {
+        id: storeId,
+        owner_uid: user.uid,
+        store_id: storeId,
+        language: 'en',
+        voice_enabled: 0,
+        created_at: now,
+        updated_at: now,
+      });
+
+      const createdStore = mapStoreDoc({ id: storeId, name: storeName, created_at: now }, storeId);
+      cachedStoreByUid.set(user.uid, createdStore);
+      return createdStore;
+    }
+
+    try {
+      return await queryOrProvision();
+    } catch (err) {
+      // Fresh Google/Email signups can briefly hit permission-denied before the Auth token propagates to Firestore
+      if (err?.code === 'permission-denied' || /permission/i.test(String(err?.message || ''))) {
+        await user.getIdToken(true).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return queryOrProvision();
+      }
+      throw err;
+    }
+  })();
+
+  inFlightStoreFetches.set(user.uid, pendingPromise);
+  try {
+    return await pendingPromise;
+  } finally {
+    inFlightStoreFetches.delete(user.uid);
+  }
 }
 
 function formatUser(user, profileMeta = null) {
@@ -254,7 +283,8 @@ export const firebaseAuthApi = {
   async getMe() {
     const { auth, db } = await getFirebaseClients();
     await auth.authStateReady();
-    const user = auth.currentUser;
+    const redirectCred = await getRedirectResult(auth).catch(() => null);
+    const user = redirectCred?.user || auth.currentUser;
     if (!user) {
       return {
         authenticated: false,
@@ -262,6 +292,9 @@ export const firebaseAuthApi = {
         store: null,
         oauth: { googleEnabled: true },
       };
+    }
+    if (redirectCred?.user) {
+      await redirectCred.user.getIdToken(true).catch(() => {});
     }
     const [store, profileMeta] = await Promise.all([
       ensureUserStore(db, user),
@@ -288,7 +321,14 @@ export const firebaseAuthApi = {
           normalized === 'demo@dukaansaathi.in' &&
           (err?.code === 'auth/user-not-found' || err?.code === 'auth/invalid-credential')
         ) {
-          cred = await createUserWithEmailAndPassword(auth, normalized, password);
+          try {
+            cred = await createUserWithEmailAndPassword(auth, normalized, password);
+          } catch (createErr) {
+            if (createErr?.code === 'auth/email-already-in-use') {
+              throw new Error('Invalid email or password.');
+            }
+            throw createErr;
+          }
         } else {
           throw err;
         }
@@ -334,7 +374,17 @@ export const firebaseAuthApi = {
   async loginWithGoogle() {
     const { auth, db, googleProvider } = await getFirebaseClients();
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
+      let cred;
+      try {
+        cred = await signInWithPopup(auth, googleProvider);
+      } catch (popupErr) {
+        if (popupErr?.code === 'auth/popup-blocked') {
+          await signInWithRedirect(auth, googleProvider);
+          return null;
+        }
+        throw popupErr;
+      }
+      await cred.user.getIdToken(true).catch(() => {});
       const [store, profileMeta] = await Promise.all([
         ensureUserStore(db, cred.user),
         getStoredProfileMeta(cred.user.uid),
@@ -454,6 +504,22 @@ export const firebaseAuthApi = {
     if (!cleanName) throw new Error('Business name is required');
     if (cleanName.length > 120) throw new Error('Business name cannot exceed 120 characters');
 
+    let safeLogoData;
+    if (logoData !== undefined) {
+      if (!logoData) {
+        safeLogoData = null;
+      } else {
+        const rawLogo = String(logoData).trim();
+        if (
+          rawLogo.length > 20000 ||
+          !/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawLogo)
+        ) {
+          throw new Error('Invalid business logo format. Upload a PNG, JPG, or WebP image under 20 KB.');
+        }
+        safeLogoData = rawLogo;
+      }
+    }
+
     const now = new Date().toISOString();
     const patch = {
       name: cleanName,
@@ -461,7 +527,7 @@ export const firebaseAuthApi = {
       address: address !== undefined ? (String(address).trim().slice(0, 300) || null) : store.address || null,
       phone: phone !== undefined ? (String(phone).trim().slice(0, 30) || null) : store.phone || null,
       currency: currency !== undefined ? (String(currency).trim().slice(0, 16) || 'INR') : store.currency || 'INR',
-      ...(logoData !== undefined ? { logo_data: logoData ? String(logoData).slice(0, 20000) : null } : {}),
+      ...(logoData !== undefined ? { logo_data: safeLogoData } : {}),
       updated_at: now,
     };
     await updateDoc(doc(db, 'stores', targetId), patch);

@@ -4,6 +4,28 @@ import * as fsRepos from '../database/firestoreRepos.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { MAX_AMOUNT_PAISE, TRANSACTION_TYPES } from '../validators/transaction.schema.js';
 
+const ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i;
+
+function toSafeIsoTimestamp(input, fallbackIso) {
+  if (input === null || input === undefined || input === '') return fallbackIso;
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!ISO_TIMESTAMP_RE.test(trimmed)) {
+      throw new AppError(400, 'invalid_timestamp', 'Invalid occurredAt timestamp');
+    }
+    const dt = new Date(trimmed);
+    if (Number.isNaN(dt.getTime())) {
+      throw new AppError(400, 'invalid_timestamp', 'Invalid occurredAt timestamp');
+    }
+    return dt.toISOString();
+  }
+  if (input instanceof Date && !Number.isNaN(input.getTime())) {
+    return input.toISOString();
+  }
+  throw new AppError(400, 'invalid_timestamp', 'Invalid occurredAt timestamp');
+}
+
 /**
  * Inserts an immutable ledger transaction within a DB transaction.
  * Supports server-side idempotency per store via (store_id, idempotency_key).
@@ -88,7 +110,7 @@ export function createTransaction(
 
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
-    const effectiveOccurredAt = occurredAt ? new Date(occurredAt).toISOString() : createdAt;
+    const effectiveOccurredAt = toSafeIsoTimestamp(occurredAt, createdAt);
     const storedDescription = formatDescriptionWithPaymentMethod(description, paymentMethod);
 
     db.prepare(
@@ -177,7 +199,7 @@ export function reverseTransaction(
 
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
-    const effectiveOccurredAt = occurredAt ? new Date(occurredAt).toISOString() : createdAt;
+    const effectiveOccurredAt = toSafeIsoTimestamp(occurredAt, createdAt);
     const desc = description?.trim() || `Reversal of ${original.id}`;
 
     db.prepare(
@@ -224,6 +246,9 @@ export function editTransaction(
     idempotencyKey = null,
   }
 ) {
+  if (db?.isFirestore) {
+    throw new AppError(503, 'edit_sqlite_required', 'Server transaction edit requires SQLite');
+  }
   if (!TRANSACTION_TYPES.includes(type)) {
     throw new AppError(400, 'invalid_transaction_type', 'Invalid transaction type');
   }
@@ -318,7 +343,7 @@ export function editTransaction(
       ? rawDesc
       : `[Edited] ${rawDesc || 'Corrected Entry'}`;
     const storedDescription = formatDescriptionWithPaymentMethod(taggedEdited, paymentMethod);
-    const effectiveOccurredAt = occurredAt ? new Date(occurredAt).toISOString() : original.occurred_at;
+    const effectiveOccurredAt = toSafeIsoTimestamp(occurredAt, original.occurred_at);
 
     db.prepare(
       `INSERT INTO transactions (

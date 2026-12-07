@@ -68,11 +68,12 @@ export function createGeminiTtsClient(config, { sdkClient = null } = {}) {
         if (err instanceof AppError) {
           throw err;
         }
+        console.error('Gemini TTS error:', err?.message || err);
         const status = err?.status === 503 || err?.status === 429 ? 503 : 502;
         throw new AppError(
           status,
           'tts_provider_error',
-          err?.error?.message || err?.message || 'Gemini TTS synthesis failed'
+          'Speech synthesis is temporarily unavailable.'
         );
       }
 

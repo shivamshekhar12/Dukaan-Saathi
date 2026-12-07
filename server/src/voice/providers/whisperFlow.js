@@ -60,12 +60,12 @@ export function createWhisperFlowProvider(config, { fetchImpl = fetch } = {}) {
 
       if (!response.ok) {
         const detail = await response.text().catch(() => '');
+        console.error(`Wispr Flow transcription failed (${response.status}):`, detail.slice(0, 200));
         const status = response.status === 429 || response.status >= 500 ? 503 : 502;
         throw new AppError(
           status,
           'voice_provider_error',
-          `Wispr Flow transcription failed (${response.status})`,
-          { detail: detail.slice(0, 200) }
+          `Speech transcription failed (${response.status})`
         );
       }
 

@@ -39,12 +39,13 @@ export function DailySummaryCard({
       title="Daily Business Summary (IST)"
       subtitle="Actual ledger figures in Asia/Kolkata boundaries"
       actions={
-        <div className="ds-actions">
+        <div className="ds-actions" style={{ alignItems: 'flex-end' }}>
           <FormField id="summary-date" label="Date">
             <input
               id="summary-date"
               type="date"
               className="ds-input"
+              style={{ minWidth: '155px' }}
               value={istDate}
               onChange={(e) => onDateChange(e.target.value)}
             />

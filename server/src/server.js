@@ -14,6 +14,7 @@ export async function startServer({
   skipDotenv = false,
   googleOAuthClient,
   geminiClient,
+  purchaseOcrClient,
   voiceProvider,
   ttsClient,
 } = {}) {
@@ -30,6 +31,7 @@ export async function startServer({
       config,
       googleOAuthClient,
       geminiClient,
+      purchaseOcrClient,
       voiceProvider,
       ttsClient,
     });

@@ -49,6 +49,12 @@ const EnvSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional().default(''),
   GOOGLE_CLIENT_SECRET: z.string().optional().default(''),
   GOOGLE_REDIRECT_URI: z.string().optional().default('http://localhost:3001/api/auth/google/callback'),
+  TWILIO_ACCOUNT_SID: z.string().optional().default(''),
+  TWILIO_AUTH_TOKEN: z.string().optional().default(''),
+  TWILIO_SMS_FROM: z.string().optional().default(''),
+  TWILIO_WHATSAPP_FROM: z.string().optional().default(''),
+  OTP_EXPIRY_SECONDS: z.coerce.number().int().positive().default(300),
+  OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().positive().default(60),
 });
 
 /**
@@ -114,6 +120,12 @@ export function loadConfig(overrides = {}, { skipDotenv = false } = {}) {
     googleClientId: parsed.GOOGLE_CLIENT_ID.trim(),
     googleClientSecret: parsed.GOOGLE_CLIENT_SECRET.trim(),
     googleRedirectUri: parsed.GOOGLE_REDIRECT_URI.trim(),
+    twilioAccountSid: parsed.TWILIO_ACCOUNT_SID.trim(),
+    twilioAuthToken: parsed.TWILIO_AUTH_TOKEN.trim(),
+    twilioSmsFrom: parsed.TWILIO_SMS_FROM.trim(),
+    twilioWhatsappFrom: parsed.TWILIO_WHATSAPP_FROM.trim(),
+    otpExpirySeconds: parsed.OTP_EXPIRY_SECONDS,
+    otpResendCooldownSeconds: parsed.OTP_RESEND_COOLDOWN_SECONDS,
   };
 }
 

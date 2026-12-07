@@ -4,6 +4,8 @@ import { AppError } from '../middleware/errorHandler.js';
 import { getIstDateString, getIstDayUtcBounds } from '../summaries/time.js';
 import { escapeCsvCell } from '../export/csvExport.js';
 
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('dukaan-saathi-dummy-timing-guard', 10);
+
 function normalizeCustomerName(name) {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
@@ -152,6 +154,7 @@ export async function getSessionWithUser(fs, sessionId) {
       id: user.id,
       name: user.name,
       email: user.email,
+      phone: user.phone || null,
       createdAt: user.created_at,
     },
   };
@@ -191,7 +194,10 @@ export async function loginWithPassword(fs, config, email, password) {
     .get();
 
   const user = snap.empty ? null : snap.docs[0].data();
-  if (!user || !user.password_hash || typeof password !== 'string' || !bcrypt.compareSync(password, user.password_hash)) {
+  const passwordMatches =
+    typeof password === 'string' &&
+    bcrypt.compareSync(password, user?.password_hash || DUMMY_PASSWORD_HASH);
+  if (!user || !user.password_hash || !passwordMatches) {
     throw new AppError(401, 'invalid_credentials', 'Invalid email or password');
   }
 
@@ -208,6 +214,7 @@ export async function loginWithPassword(fs, config, email, password) {
       id: user.id,
       name: user.name,
       email: user.email,
+      phone: user.phone || null,
       createdAt: user.created_at,
     },
     store,
@@ -247,6 +254,14 @@ export async function authenticateGoogleUser(fs, config, code, exchangeGoogleCod
   if (!profile?.sub || !profile?.email) {
     throw new AppError(400, 'oauth_invalid_profile', 'Google profile missing required fields');
   }
+  if (
+    profile.email_verified === false ||
+    profile.emailVerified === false ||
+    (profile.email_verified !== undefined && profile.email_verified !== true) ||
+    (profile.emailVerified !== undefined && profile.emailVerified !== true)
+  ) {
+    throw new AppError(403, 'oauth_email_unverified', 'Google account email must be verified');
+  }
 
   const email = profile.email.trim().toLowerCase();
   const displayName = (profile.name || email.split('@')[0]).trim();
@@ -272,6 +287,13 @@ export async function authenticateGoogleUser(fs, config, code, exchangeGoogleCod
   } else {
     const doc = userSnap.docs[0];
     user = doc.data();
+    if (user.google_subject && user.google_subject !== profile.sub) {
+      throw new AppError(
+        403,
+        'oauth_subject_mismatch',
+        'This email is already linked to a different Google account'
+      );
+    }
     if (!user.google_subject) {
       await doc.ref.update({ google_subject: profile.sub });
     }
@@ -290,10 +312,33 @@ export async function authenticateGoogleUser(fs, config, code, exchangeGoogleCod
       id: user.id,
       name: user.name,
       email: user.email,
+      phone: user.phone || null,
       createdAt: user.created_at,
     },
     store,
   };
+}
+
+export async function updateUserProfile(fs, userId, storeId, { name, shopName, phone }) {
+  if (phone !== undefined && phone !== null) {
+    const collisionSnap = await fs.collection('users').where('phone', '==', phone).limit(2).get();
+    if (collisionSnap.docs.some((d) => d.id !== userId)) {
+      throw new AppError(
+        409,
+        'phone_already_in_use',
+        'This phone number is already linked to another account.'
+      );
+    }
+  }
+  const userPatch = {};
+  if (name !== undefined) userPatch.name = name;
+  if (phone !== undefined) userPatch.phone = phone;
+  if (Object.keys(userPatch).length > 0) {
+    await fs.collection('users').doc(userId).update(userPatch);
+  }
+  if (shopName !== undefined) {
+    await fs.collection('stores').doc(storeId).update({ name: shopName });
+  }
 }
 
 export async function ensureDemoAccount(fs, config) {

@@ -573,12 +573,12 @@ export function ManualTransactionModal({
                 </FormField>
 
                 <FormField id="manual-txn-qty" label="Quantity (Optional)">
-                  <div className="ds-actions">
+                  <div className="ds-customer-select-row">
                     <input
                       id="manual-txn-qty"
                       type="text"
                       className="ds-input"
-                      style={{ flex: '1 1 90px' }}
+                      style={{ flex: '1 1 110px' }}
                       value={quantityInput}
                       onChange={(e) => {
                         setQuantityInput(e.target.value);
@@ -588,7 +588,7 @@ export function ManualTransactionModal({
                     />
                     <select
                       className="ds-select"
-                      style={{ width: '92px' }}
+                      style={{ flex: '0 0 100px', width: '100px' }}
                       aria-label="Unit"
                       value={unitInput}
                       onChange={(e) => setUnitInput(e.target.value)}

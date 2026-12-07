@@ -1,42 +1,45 @@
 :root {
   /* Core Surfaces */
-  --ds-bg: #f6f4ef;
-  --ds-surface: #ffffff;
-  --ds-surface-subtle: #f0ede6;
-  --ds-surface-elevated: #ffffff;
+  --ds-bg: #F7F8F5;
+  --ds-surface: #FFFFFF;
+  --ds-surface-subtle: #F3F4F0;
+  --ds-surface-elevated: #FFFFFF;
 
   /* Ink & Borders */
-  --ds-text: #171a1c;
-  --ds-text-muted: #525c66;
-  --ds-text-inverse: #ffffff;
-  --ds-border: #d9d5cc;
-  --ds-border-strong: #b9b3a7;
+  --ds-text: #111827;
+  --ds-text-muted: #6B7280;
+  --ds-text-inverse: #FFFFFF;
+  --ds-ink: var(--ds-text);
+  --ds-muted: var(--ds-text-muted);
+  --ds-border: #E5E7EB;
+  --ds-border-strong: #D1D5DB;
 
-  /* Brand Accent (Deep Ledger Emerald) */
-  --ds-primary: #146356;
-  --ds-primary-hover: #0e4c42;
-  --ds-primary-soft: #e6f4f1;
-  --ds-primary-border: #97cdc2;
+  /* Brand Accent (Deep Business Emerald) */
+  --ds-primary: #145338;
+  --ds-primary-hover: #0F402B;
+  --ds-primary-soft: #DCFCE7;
+  --ds-primary-tint: #ECFDF3;
+  --ds-primary-border: #86EFAC;
 
   /* Semantic States */
-  --ds-success: #15803d;
-  --ds-success-bg: #dcfce7;
-  --ds-success-border: #86efac;
+  --ds-success: #15803D;
+  --ds-success-bg: #DCFCE7;
+  --ds-success-border: #86EFAC;
 
-  --ds-warning: #b45309;
-  --ds-warning-bg: #fef3c7;
-  --ds-warning-border: #fcd34d;
+  --ds-warning: #B45309;
+  --ds-warning-bg: #FEF3C7;
+  --ds-warning-border: #FCD34D;
 
-  --ds-error: #b91c1c;
-  --ds-error-bg: #fee2e2;
-  --ds-error-border: #fca5a5;
+  --ds-error: #B91C1C;
+  --ds-error-bg: #FEE2E2;
+  --ds-error-border: #FCA5A5;
 
-  --ds-info: #1d4ed8;
-  --ds-info-bg: #dbeafe;
-  --ds-info-border: #93c5fd;
+  --ds-info: #1D4ED8;
+  --ds-info-bg: #DBEAFE;
+  --ds-info-border: #93C5FD;
 
   /* Typography */
-  --ds-font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  --ds-font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --ds-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   --ds-text-xs: 0.75rem;
@@ -56,22 +59,22 @@
   --ds-space-8: 2rem;
 
   /* Radii */
-  --ds-radius-sm: 8px;
-  --ds-radius-md: 12px;
+  --ds-radius-sm: 10px;
+  --ds-radius-md: 14px;
   --ds-radius-lg: 16px;
   --ds-radius-full: 9999px;
 
   /* Elevation & Layering */
-  --ds-shadow-sm: 0 1px 2px rgba(23, 26, 28, 0.06);
-  --ds-shadow-md: 0 4px 12px rgba(23, 26, 28, 0.08);
+  --ds-shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05), 0 1px 3px rgba(17, 24, 39, 0.04);
+  --ds-shadow-md: 0 10px 24px rgba(17, 24, 39, 0.08);
   --ds-z-nav: 30;
   --ds-z-sticky: 40;
   --ds-z-skip: 100;
 
   /* Touch & Layout */
   --ds-tap-min: 44px;
-  --ds-sidebar-width: 248px;
-  --ds-content-max: 960px;
+  --ds-sidebar-width: 256px;
+  --ds-content-max: 1280px;
 
   /* Legacy Compatibility Aliases */
   --surface-bg: var(--ds-surface);

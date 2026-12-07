@@ -142,17 +142,23 @@ export function InvoicePreviewModal({
             <span>Show GST split</span>
           </label>
           {includeGst && (
-            <select
-              className="ds-select"
-              style={{ width: 'auto' }}
-              value={gstRate}
-              onChange={(e) => setGstRate(Number(e.target.value))}
-            >
-              <option value={5}>GST 5%</option>
-              <option value={12}>GST 12%</option>
-              <option value={18}>GST 18%</option>
-              <option value={28}>GST 28%</option>
-            </select>
+            <label className="ds-actions" style={{ fontSize: '0.875rem' }}>
+              <span>GST %</span>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                className="ds-input"
+                style={{ width: '90px' }}
+                aria-label="GST rate percentage"
+                value={gstRate}
+                onChange={(e) => {
+                  const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                  setGstRate(val);
+                }}
+              />
+            </label>
           )}
         </div>
 

@@ -43,6 +43,18 @@ function defaultModuleState(uid, storeId) {
       salt: '',
       pinHash: '',
     },
+    shopGstin: '',
+    reminderSettings: {
+      enabled: false,
+      intervalDays: 3,
+      channel: 'sms',
+      updatedAt: null,
+    },
+    reminderLogs: [],
+    invoices: [],
+    purchaseSuppliers: [],
+    purchaseReceipts: [],
+    purchaseCatalogue: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -939,4 +951,290 @@ export async function disableAppLockPin(uid, storeId) {
     ...state,
     appLock: { enabled: false, salt: '', pinHash: '', failedAttempts: 0, lockedUntil: 0 },
   });
+}
+
+export async function getBusinessRemindersState(uid, storeId) {
+  const state = await loadBusinessData(uid, storeId);
+  return {
+    settings: {
+      enabled: false,
+      intervalDays: 3,
+      channel: 'sms',
+      updatedAt: null,
+      ...(state.reminderSettings || {}),
+    },
+    logs: state.reminderLogs || [],
+    messaging: {
+      provider: 'twilio',
+      smsConfigured: false,
+      whatsappConfigured: false,
+      configured: false,
+    },
+  };
+}
+
+export async function updateBusinessRemindersState(uid, storeId, { enabled, intervalDays, channel } = {}) {
+  const state = await loadBusinessData(uid, storeId);
+  const current = state.reminderSettings || { enabled: false, intervalDays: 3, channel: 'sms' };
+  const nextSettings = {
+    enabled: enabled !== undefined ? Boolean(enabled) : Boolean(current.enabled),
+    intervalDays:
+      intervalDays !== undefined
+        ? Math.min(90, Math.max(1, Math.round(Number(intervalDays) || 3)))
+        : current.intervalDays || 3,
+    channel: channel === 'whatsapp' ? 'whatsapp' : current.channel || 'sms',
+    updatedAt: new Date().toISOString(),
+  };
+  await saveBusinessData(uid, storeId, { ...state, reminderSettings: nextSettings });
+  return getBusinessRemindersState(uid, storeId);
+}
+
+export async function listBusinessInvoices(uid, storeId, { customerId = null } = {}) {
+  const state = await loadBusinessData(uid, storeId);
+  const all = Array.isArray(state.invoices) ? state.invoices : [];
+  return customerId ? all.filter((inv) => inv.customerId === customerId) : all;
+}
+
+export async function saveBusinessInvoice(uid, storeId, invoice) {
+  const state = await loadBusinessData(uid, storeId);
+  const existing = Array.isArray(state.invoices) ? state.invoices : [];
+  const nextSeq = existing.length + 1;
+  const ym = new Date().toISOString().slice(0, 7).replace('-', '');
+  const saved = {
+    ...invoice,
+    id: invoice.id || newBizId('inv'),
+    invoiceNumber: invoice.invoiceNumber || `INV-${ym}-${String(nextSeq).padStart(4, '0')}`,
+    createdAt: invoice.createdAt || new Date().toISOString(),
+  };
+  await saveBusinessData(uid, storeId, {
+    ...state,
+    shopGstin: invoice.shopGstin !== undefined ? invoice.shopGstin || '' : state.shopGstin || '',
+    invoices: [saved, ...existing].slice(0, 200),
+  });
+  return saved;
+}
+
+export async function upsertBusinessPurchaseSupplier(uid, storeId, { name, phone = null, gstin = null, address = null }) {
+  const state = await loadBusinessData(uid, storeId);
+  const list = Array.isArray(state.purchaseSuppliers) ? state.purchaseSuppliers : [];
+  const cleanName = String(name || '').trim();
+  const norm = cleanName.toLowerCase().replace(/\s+/g, ' ');
+  const existing = list.find((s) => s.normalizedName === norm);
+  const now = new Date().toISOString();
+  const supplier = existing
+    ? {
+        ...existing,
+        name: cleanName,
+        phone: phone || existing.phone || null,
+        gstin: gstin || existing.gstin || null,
+        address: address || existing.address || null,
+        updatedAt: now,
+      }
+    : {
+        id: newBizId('psup'),
+        name: cleanName,
+        normalizedName: norm,
+        phone: phone || null,
+        gstin: gstin || null,
+        address: address || null,
+        createdAt: now,
+        updatedAt: now,
+      };
+  const nextList = existing
+    ? list.map((s) => (s.id === existing.id ? supplier : s))
+    : [supplier, ...list];
+  await saveBusinessData(uid, storeId, { ...state, purchaseSuppliers: nextList });
+  return supplier;
+}
+
+export async function listBusinessPurchaseSuppliers(uid, storeId) {
+  const state = await loadBusinessData(uid, storeId);
+  const suppliers = Array.isArray(state.purchaseSuppliers) ? state.purchaseSuppliers : [];
+  const receipts = Array.isArray(state.purchaseReceipts) ? state.purchaseReceipts : [];
+  return suppliers.map((s) => {
+    const verified = receipts.filter((r) => r.supplierId === s.id && r.verificationStatus === 'verified');
+    return {
+      ...s,
+      billCount: verified.length,
+      totalSpendPaise: verified.reduce((acc, r) => acc + Number(r.grandTotalPaise || 0), 0),
+      lastBillDate: verified[0]?.billDate || null,
+    };
+  });
+}
+
+export async function saveBusinessPurchaseReceipt(uid, storeId, receipt) {
+  const state = await loadBusinessData(uid, storeId);
+  const existing = Array.isArray(state.purchaseReceipts) ? state.purchaseReceipts : [];
+  if (receipt.idempotencyKey) {
+    const replay = existing.find((r) => r.idempotencyKey === receipt.idempotencyKey);
+    if (replay) return { receipt: replay, created: false };
+  }
+  const supplier = await upsertBusinessPurchaseSupplier(uid, storeId, {
+    name: receipt.supplierName,
+    phone: receipt.supplierPhone || null,
+    gstin: receipt.supplierGstin || null,
+  });
+  const freshState = await loadBusinessData(uid, storeId);
+  const catList = Array.isArray(freshState.purchaseCatalogue) ? [...freshState.purchaseCatalogue] : [];
+  const billDate = receipt.billDate || new Date().toISOString().slice(0, 10);
+
+  if (receipt.verificationStatus === 'verified') {
+    for (const it of receipt.items || []) {
+      const norm = String(it.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!norm) continue;
+      const idx = catList.findIndex((c) => c.normalizedName === norm);
+      const entry = {
+        ratePaise: it.ratePaise,
+        qty: it.qty,
+        unit: it.unit || 'pcs',
+        category: it.category || 'General Purchase',
+        hsn: it.hsn || '',
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        billDate,
+      };
+      if (idx >= 0) {
+        const cur = catList[idx];
+        catList[idx] = {
+          ...cur,
+          itemName: it.name,
+          unit: it.unit || cur.unit,
+          category: it.category || cur.category || 'General Purchase',
+          hsn: it.hsn || cur.hsn || '',
+          lastRatePaise: it.ratePaise,
+          minRatePaise: Math.min(cur.minRatePaise, it.ratePaise),
+          maxRatePaise: Math.max(cur.maxRatePaise, it.ratePaise),
+          totalQty: Number(cur.totalQty || 0) + Number(it.qty || 0),
+          purchaseCount: Number(cur.purchaseCount || 0) + 1,
+          lastSupplierId: supplier.id,
+          lastSupplierName: supplier.name,
+          lastPurchasedAt: billDate,
+          priceHistory: [entry, ...(cur.priceHistory || [])].slice(0, 30),
+        };
+      } else {
+        catList.unshift({
+          id: newBizId('pcat'),
+          normalizedName: norm,
+          itemName: it.name,
+          unit: it.unit || 'pcs',
+          category: it.category || 'General Purchase',
+          hsn: it.hsn || '',
+          lastRatePaise: it.ratePaise,
+          minRatePaise: it.ratePaise,
+          maxRatePaise: it.ratePaise,
+          totalQty: Number(it.qty || 0),
+          purchaseCount: 1,
+          lastSupplierId: supplier.id,
+          lastSupplierName: supplier.name,
+          lastPurchasedAt: billDate,
+          priceHistory: [entry],
+        });
+      }
+    }
+  }
+
+  const saved = {
+    ...receipt,
+    id: receipt.id || newBizId('prec'),
+    supplierId: supplier.id,
+    supplierName: supplier.name,
+    billDate,
+    hasOriginalFile: Boolean(receipt.originalDataUrl),
+    createdAt: new Date().toISOString(),
+  };
+  await saveBusinessData(uid, storeId, {
+    ...freshState,
+    purchaseReceipts: [saved, ...(freshState.purchaseReceipts || [])].slice(0, 300),
+    purchaseCatalogue: catList.slice(0, 300),
+  });
+  return { receipt: saved, created: true };
+}
+
+export async function listBusinessPurchaseReceipts(uid, storeId, filters = {}) {
+  const state = await loadBusinessData(uid, storeId);
+  let list = Array.isArray(state.purchaseReceipts) ? state.purchaseReceipts : [];
+  if (filters.supplierId) list = list.filter((r) => r.supplierId === filters.supplierId);
+  if (filters.paymentStatus) list = list.filter((r) => r.paymentStatus === filters.paymentStatus);
+  if (filters.verificationStatus) list = list.filter((r) => r.verificationStatus === filters.verificationStatus);
+  if (filters.startDate) list = list.filter((r) => r.billDate >= filters.startDate);
+  if (filters.endDate) list = list.filter((r) => r.billDate <= filters.endDate);
+  if (filters.search) {
+    const q = filters.search.trim().toLowerCase();
+    list = list.filter(
+      (r) =>
+        (r.supplierName || '').toLowerCase().includes(q) ||
+        (r.billNumber || '').toLowerCase().includes(q)
+    );
+  }
+  return list;
+}
+
+export async function listBusinessPurchaseCatalogue(uid, storeId, { search = '' } = {}) {
+  const state = await loadBusinessData(uid, storeId);
+  const cat = Array.isArray(state.purchaseCatalogue) ? state.purchaseCatalogue : [];
+  if (!search.trim()) return cat;
+  const q = search.trim().toLowerCase();
+  return cat.filter((c) => (c.itemName || '').toLowerCase().includes(q));
+}
+
+export async function computeBusinessPurchaseAnalytics(uid, storeId, { startDate = '', endDate = '', language = 'en' } = {}) {
+  const receipts = (await listBusinessPurchaseReceipts(uid, storeId, { startDate, endDate }))
+    .filter((r) => r.verificationStatus === 'verified');
+  if (receipts.length === 0) {
+    return {
+      insufficientData: true,
+      receiptCount: 0,
+      totalSpendPaise: 0,
+      averageBillPaise: 0,
+      topSuppliers: [],
+      frequentItems: [],
+      summary:
+        language === 'hi'
+          ? 'Is chuni hui date range mein abhi koi verified purchase bill nahi hai.'
+          : 'Insufficient verified purchase data for the selected date range.',
+    };
+  }
+  let totalSpendPaise = 0;
+  const supMap = new Map();
+  const itMap = new Map();
+  for (const r of receipts) {
+    const tot = Number(r.grandTotalPaise || 0);
+    totalSpendPaise += tot;
+    const sKey = r.supplierId || r.supplierName;
+    const prevS = supMap.get(sKey) || { supplierId: r.supplierId, supplierName: r.supplierName, billCount: 0, totalSpendPaise: 0 };
+    prevS.billCount += 1;
+    prevS.totalSpendPaise += tot;
+    supMap.set(sKey, prevS);
+    for (const it of r.items || []) {
+      const iKey = String(it.name || '').toLowerCase();
+      const prevI = itMap.get(iKey) || { itemName: it.name, unit: it.unit || 'pcs', purchaseCount: 0, totalQty: 0, totalSpendPaise: 0, lastRatePaise: it.ratePaise || 0, history: [] };
+      prevI.purchaseCount += 1;
+      prevI.totalQty += Number(it.qty || 0);
+      prevI.totalSpendPaise += Number(it.lineTotalPaise || 0);
+      prevI.history.push({ billDate: r.billDate, supplierName: r.supplierName, ratePaise: it.ratePaise || 0, qty: it.qty || 0 });
+      itMap.set(iKey, prevI);
+    }
+  }
+  const topSuppliers = Array.from(supMap.values()).sort((a, b) => b.totalSpendPaise - a.totalSpendPaise);
+  const frequentItems = Array.from(itMap.values()).sort((a, b) => b.purchaseCount - a.purchaseCount);
+  const averageBillPaise = Math.round(totalSpendPaise / receipts.length);
+  return {
+    insufficientData: false,
+    receiptCount: receipts.length,
+    totalSpendPaise,
+    averageBillPaise,
+    topSuppliers,
+    frequentItems,
+    receipts: receipts.map((r) => ({
+      id: r.id,
+      billDate: r.billDate,
+      grandTotalPaise: Number(r.grandTotalPaise || 0),
+      supplierName: r.supplierName,
+      itemCount: Array.isArray(r.items) ? r.items.length : 0,
+    })),
+    summary:
+      language === 'hi'
+        ? `Kul ${receipts.length} verified bills par ₹${(totalSpendPaise / 100).toFixed(2)} kharch hue (Top supplier: ${topSuppliers[0]?.supplierName || '—'}).`
+        : `Across ${receipts.length} verified bill(s), total spend is ₹${(totalSpendPaise / 100).toFixed(2)} (Top supplier: ${topSuppliers[0]?.supplierName || '—'}).`,
+  };
 }

@@ -43,6 +43,8 @@ const HELP_EXAMPLES = [
   { group: 'Insights & Reports', cmd: 'Recent transactions dikhao' },
   { group: 'Smart Controls', cmd: 'Last transaction undo karo' },
   { group: 'Smart Controls', cmd: 'Export CSV report' },
+  { group: 'Smart Controls', cmd: 'Generate Bill kholo' },
+  { group: 'Smart Controls', cmd: 'Udhaar kya hota hai?' },
   { group: 'Smart Controls', cmd: 'Dashboard kholo' },
   { group: 'Smart Controls', cmd: 'Voice on karo' },
 ];
@@ -118,6 +120,8 @@ export function AgentActionCard({
         );
       } else if (ins.type === 'recent_transactions') {
         maybeSpeak('recent_transactions', { count: (ins.transactions || []).length }, true);
+      } else if (ins.type === 'assistant_answer') {
+        maybeSpeak('action_done', { message: ins.answer }, true);
       } else if (ins.type === 'help') {
         maybeSpeak('help', {}, true);
       }
@@ -297,6 +301,44 @@ export function AgentActionCard({
               ))}
             </div>
           )}
+        </Card>
+      );
+    }
+
+    if (insight?.type === 'assistant_answer') {
+      return (
+        <Card
+          title={insight.title || 'Dukaan Saathi AI Help'}
+          action={
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              Close
+            </Button>
+          }
+        >
+          <div className="ds-stack ds-stack--sm">
+            <AudioPlaybackControls
+              text={insight.answer}
+              speechStatus={speechStatus}
+              label="Sunne ke liye dabayein (Speak)"
+            />
+            <p style={{ margin: 0, lineHeight: 1.5 }}>{insight.answer}</p>
+            {insight.actionTarget && onNavigate && (
+              <div className="ds-actions">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    onNavigate(insight.actionTarget);
+                    onClose?.();
+                  }}
+                >
+                  <ArrowRight size={14} aria-hidden="true" />
+                  <span>{insight.actionLabel || 'Open Section'}</span>
+                </Button>
+              </div>
+            )}
+          </div>
         </Card>
       );
     }

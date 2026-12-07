@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BarChart2,
   BookOpenText,
@@ -8,13 +8,16 @@ import {
   CalendarClock,
   CloudCheck,
   CloudOff,
+  FileText,
   LayoutDashboard,
+  LogOut,
   Mic,
   RefreshCw,
   Settings,
   ShoppingBag,
   Square,
   Truck,
+  UserCircle2,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -28,6 +31,7 @@ const NAV_ITEMS = [
 ];
 
 const BUSINESS_TOOL_NAV = [
+  { id: 'bill_generator', label: 'Generate Bill', Icon: FileText },
   { id: 'cashbook', label: 'Cashbook', Icon: Wallet },
   { id: 'billing', label: 'Sales & Bills', Icon: ShoppingBag },
   { id: 'collections', label: 'Collections', Icon: CalendarClock },
@@ -48,8 +52,24 @@ export function AppShell({
   onMicAction,
   onSyncNow,
   onOpenBusinessSwitcher,
+  onLogout,
   children,
 }) {
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileRef = useRef(null);
+
+  useEffect(() => {
+    function handleOutside(e) {
+      if (profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileMenuOpen(false);
+      }
+    }
+    if (profileMenuOpen) {
+      document.addEventListener('mousedown', handleOutside);
+      return () => document.removeEventListener('mousedown', handleOutside);
+    }
+    return undefined;
+  }, [profileMenuOpen]);
   function renderNavButtons(iconSize = 20) {
     return NAV_ITEMS.map(({ id, label, Icon }) => {
       const isActive = activeView === id;
@@ -96,7 +116,7 @@ export function AppShell({
             <div className="ds-topbar-brand">
               <h1 className="ds-topbar-title">Dukaan Saathi</h1>
               <span className="ds-topbar-store">
-                {store?.name || 'Store'} &middot; {user?.name || user?.email}
+                {store?.name || 'Meri Dukaan'}
               </span>
             </div>
           </div>
@@ -132,6 +152,59 @@ export function AppShell({
                 <span>{syncLabel}</span>
               </button>
             )}
+
+            <div className="ds-profile-menu-wrap" ref={profileRef}>
+              <button
+                type="button"
+                className="ds-profile-icon-btn"
+                onClick={() => setProfileMenuOpen((v) => !v)}
+                aria-label="Open Profile menu"
+                aria-expanded={profileMenuOpen}
+                title="My Profile & Account"
+              >
+                <UserCircle2 size={20} aria-hidden="true" />
+              </button>
+              {profileMenuOpen && (
+                <div className="ds-profile-dropdown" role="menu" aria-label="User Profile Menu">
+                  <div className="ds-profile-summary">
+                    <strong>{user?.name || 'Shopkeeper'}</strong>
+                    {user?.phone ? (
+                      <div className="ds-muted">{user.phone}</div>
+                    ) : user?.email ? (
+                      <div className="ds-muted">{user.email}</div>
+                    ) : null}
+                    <div className="ds-muted">{store?.name || 'Dukaan Saathi'}</div>
+                  </div>
+                  <hr className="ds-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ds-profile-menu-item"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      onSelectView?.('settings');
+                    }}
+                  >
+                    <Settings size={15} aria-hidden="true" />
+                    <span>My Profile &amp; Settings</span>
+                  </button>
+                  {onLogout && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ds-profile-menu-item ds-profile-menu-item--danger"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onLogout();
+                      }}
+                    >
+                      <LogOut size={15} aria-hidden="true" />
+                      <span>Logout</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
